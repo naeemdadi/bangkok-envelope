@@ -17,8 +17,8 @@ What the tool does, how each rule becomes geometry, how designs are generated an
 | Frontage road(s) | Click the plot edge(s) that face a public road. Suggested from the nearest OSM road within 15 m of each edge | Suggested edges |
 | Road right-of-way width | Number per frontage edge | BMA planned width if a planned road matches, else by OSM class: primary 30 m, secondary 20 m, tertiary 12 m, residential 8 m, service 6 m. Shown as "estimated: confirm" until edited |
 | Building type | One of five | Condo |
-| Type details | Condo / apartment: average unit size (m²). Hotel: average key size (m²) and lobby share. Office, retail: net-to-gross ratio | Condo 45 m², apartment 35 m², hotel 40 m² and 5% lobby, office 0.75, retail 0.70 |
-| Onward road confirmation | Checkbox per clause 36 tier: "this road keeps its width to a road of at least X m within Y m" | Unchecked (the check shows "needs confirmation") |
+| Type details | Condo / apartment: average unit size (m²). Hotel: average key size (m²) and lobby share. Office, retail: net-to-gross ratio (net area is the clause 17 operating area). Retail: "sells everyday goods (supermarket type)" toggle for the BMA 2548 retail ordinance | Condo 45 m², apartment 35 m², hotel 40 m² and 5% lobby, office 0.75, retail 0.70, toggle off |
+| Onward road confirmation | Checkbox per clause 36 tier: "this road keeps at least X m along its length and connects to roads of at least X m and Y m at its ends" | Unchecked (the check shows "needs confirmation") |
 
 Station distance is computed, not entered: shortest distance from the plot to any BTS, MRT or Airport Rail Link platform (OSM `railway=platform`), falling back to the station node with a note.
 
@@ -28,17 +28,17 @@ All geometry is computed in metres in a local frame: an equirectangular projecti
 
 ## Rules to numbers
 
-Let `A` = plot area, `T` = building type, `R` = residential flag (condo, apartment, hotel: see the hotel decision in the research notes).
+Let `A` = plot area, `T` = building type, `R` = residential flag (condo and apartment). Hotels are non-residential for open space: hotel MR 2566 clause 20 sends them to MR 33 clause 6(2).
 
 | Quantity | Formula | Source |
 |---|---|---|
 | Max floor area | `GFA_max = 8 × A` | BCP 17 |
 | Open space from the plan | `OSR_min = 0.04 × GFA` (of the actual design), at least half of it planted permeable ground | BCP 17 |
-| Open space from building law | `0.30 × A` if R, else `0.10 × A` | BMA 52(1), 52(2) |
-| Open space vs largest floor | `≥ 0.30 × largest floor` if R, else `0.10 ×` | MR 55 clause 33 |
+| Open space from building law | `0.30 × A` if R, else `0.10 × A` | BMA 52(1), 52(2), MR 33 clause 6 |
+| Open space vs largest floor | `≥ 0.30 × largest floor` if R, else `0.10 ×` | MR 55 clause 33, hotel MR 2566 clause 18 |
 | High-rise | height ≥ 23 m | MR 33 |
 | Extra-large | ≥ 10,000 m² in total or on any one floor | MR 33 |
-| "MR 33 class" | high-rise **or** extra-large: triggers the access, fire-lane and FAR 10 rules | MR 33 clauses 2, 3, 5 |
+| "MR 33 class" | high-rise **or** extra-large: triggers the access, fire-lane, 6 m boundary, FAR 10 and open space rules | MR 33 clauses 2 to 6 |
 | Large building | > 2,000 m² (or ≥ 15 m tall and > 1,000 m²) | MR 7 clause 1, BMA definitions |
 | Parking | see the research notes: max of MR 7, BMA 84 and the 1 per 120 m² large-building floor | MR 7 clause 3(1), BMA 84, 85 |
 
@@ -54,16 +54,17 @@ Start from the plot polygon. Subtract a band along each edge, with the band widt
 
 | Edge | Not MR 33 class | MR 33 class (high-rise or extra-large) | Source |
 |---|---|---|---|
-| Road edge, road < 6 m | max(3 m from centreline, 6 m from centreline if over 2 storeys or 8 m) | 6 m from centreline and at least 6 m from the plot line (fire lane) | BMA 50, MR 33 clause 3 |
-| Road edge, 6 to < 10 m | 6 m from centreline (if over 2 storeys or 8 m) | same, at least 6 m from the plot line | BMA 50(1), MR 55 41, MR 33 clause 3 |
-| Road edge, 10 to 20 m | width / 10 from the plot line | max(width / 10, 6 m) | BMA 50(2), MR 33 clause 3 |
-| Road edge, > 20 m | 2 m | 6 m | BMA 50(3), MR 33 clause 3 |
-| Other edge | 2 m (≤ 9 m tall) or 3 m (above) for walls with openings; 1 m / 2 m clear space minimum | 6 m (fire lane) | BMA 54, 55, MR 55 50, MR 33 clause 3 |
+| Road edge, road < 6 m | max(3 m from centreline, 6 m from centreline if over 2 storeys or 8 m) | 6 m from centreline and at least 6 m from the plot line | BMA 50, MR 33 clause 4 |
+| Road edge, 6 to < 10 m | 6 m from centreline (if over 2 storeys or 8 m) | same, at least 6 m from the plot line | BMA 50(1), MR 55 41, MR 33 clause 4 |
+| Road edge, 10 to 20 m | width / 10 from the plot line | max(width / 10, 6 m) | BMA 50(2), MR 33 clause 4 |
+| Road edge, > 20 m | 2 m | 6 m | BMA 50(3), MR 33 clause 4 |
+| Other edge | 2 m (≤ 9 m tall) or 3 m (above) for walls with openings; 1 m / 2 m clear space minimum | 6 m | BMA 54, 55, MR 55 50, MR 33 clause 4 |
+| Overlay road band | The 15 m band from the road boundary (Narathiwat, probable Charoen Rat) is excluded for anything over 12 m (Narathiwat) or 15 m (Charoen Rat) tall, over 1,000 / 2,000 m² or used as a hotel or commercial building. In practice every design keeps out of it | same | BMA 2540 ordinances |
 | Planned road reserve | Excluded entirely: the reserve line becomes the road boundary | same | BCP 45 |
 
 "From centreline" converts to a plot-line distance of `max(0, d − width / 2)`.
 
-Implementation: `buildable = plot − ⋃ band(edge_i, s_i)`. Here `band` is the edge buffered by `s_i` with flat ends. This works for concave plots and gives different distances per edge. Both footprints are computed because the rules differ; each design uses the one matching its class. The fire lane is read as 6 m of clear ground inside the plot on every side. MR 33 clause 3 allows it inside setback zones. It therefore overlaps the road setback rather than adding to it.
+Implementation: `buildable = plot − ⋃ band(edge_i, s_i)`. Here `band` is the edge buffered by `s_i` with flat ends. This works for concave plots and gives different distances per edge. Both footprints are computed because the rules differ; each design uses the one matching its class. For MR 33 class the 6 m comes from clause 4, which also applies **below ground**: basements use the same high-rise footprint. The clause 3 fire lane (6 m surface all round) fits inside that strip. Clause 3 also allows it inside setback zones and overlay bands.
 
 **Corner splay (BMA 51):** if two frontage edges meet at less than 135° and either road is 3 to 8 m wide, cut a 4 m chamfer at that corner first.
 
@@ -79,6 +80,8 @@ Which road controls (MR 55 44 to 46, BMA 49):
 - **No frontage road:** the tool refuses to build an envelope and says why (a plot needs road access).
 
 Because distance to a line is linear inside a half-plane, the ceiling is a plane sloping up at 2:1 away from the controlling road. The envelope top is that plane clipped to the footprint. With one controlling road it is a single sloped face; the mesh is the footprint prism with each top vertex lifted to `h_max(vertex)`.
+
+**Overlay height cap:** inside the Victory Monument rings (parts of areas 8 and 9) the ceiling is also capped at 16 m (within 200 m of the monument centre) or 24 m (200 to 300 m). The envelope takes the lower of the plane and the cap.
 
 ### 3. Floor area cap
 
@@ -106,10 +109,10 @@ Every design gets every applicable item with a status: **pass**, **fail** or **n
 |---|---|---|
 | Zone | Plot is in ย.10 (warning within 5 m of an edge) | BCP 7, 17 |
 | Use allowed | Type and size within clause 17 limits (hotel rooms, office and retail area thresholds against road width or station distance) | BCP 17, 36, 37 |
-| Onward road | Clause 36 frontage length and onward-road condition, when a road-width exception is used | BCP 36 |
+| Onward road | Clause 36 frontage length (computed), onward-road connections (needs confirmation) and plot depth from the road edge within 200 / 300 / 500 m (warning if past it), when a road-width exception is used | BCP 36 |
 | FAR | GFA ≤ 8 × A | BCP 17 |
 | Plan open space | Open ground ≥ 4% of GFA, planted ≥ half of that | BCP 17 |
-| Building-law open space | ≥ 30% / 10% of plot and ≥ 30% / 10% of the largest floor | BMA 52, MR 55 33 |
+| Building-law open space | ≥ 30% / 10% of plot and ≥ 30% / 10% of the largest floor | BMA 52, MR 33 clause 6, MR 55 33, hotel MR 2566 18 |
 | Road setback | Every mass outside its road band | BMA 50, MR 55 41 |
 | Front open space | 12 m front space or the clause 53 exemption | BMA 52(6), 53 |
 | Height plane | Every mass vertex below `h_max` | MR 55 44 to 46, BMA 49 |
@@ -117,6 +120,9 @@ Every design gets every applicable item with a status: **pass**, **fail** or **n
 | Boundary distances | Low-rise: 2 m / 3 m openings, 1 m / 2 m clear | BMA 54, 55 |
 | MR 33 access | Frontage ≥ 12 m on a road with ≥ 10 m right-of-way (≥ 18 m above 30,000 m²). The width must continue all the way to another road of the same width: shown as "needs confirmation" with the Soi Ruam Rudee case (Supreme Administrative Court 1180/2558) as the reason | MR 33 clause 2 |
 | Fire lane | 6 m clear road surface around the building | MR 33 clause 3 |
+| MR 33 boundary distance | Every mass and the basement at least 6 m from neighbouring land and the public road | MR 33 clause 4 |
+| Overlays | Road bands kept clear; Victory Monument height cap met; Victory Monument colour and material note shown | BMA 2522, 2540 ordinances, MR 2563 |
+| Retail ordinance | Retail with the toggle on: 300 to 1,000 m² only, on a road of at least 30 m, 50 m front and 6 m side setbacks, 30% open; over 1,000 m² fails. Junction, temple / school / hospital distance and EIA show as needs confirmation | BMA 2548 |
 | MR 33 FAR | GFA ≤ 10 × A (never binds in ย.10, shown for completeness) | MR 33 clause 5 |
 | Parking | Spaces provided ≥ required | MR 7 3(1), BMA 84 |
 | Car park access | 15+ spaces need the frontage road ≥ 6 m | BMA 90 |
@@ -131,6 +137,7 @@ All static files, prepared by scripts in `scripts/data/`:
 - `buildings/<area>.json`: context buildings per ย.10 area with blended heights, coordinates rounded to 6 decimals.
 - `roads.geojson`: OSM roads within 300 m of ย.10 with class (for frontage suggestions).
 - `platforms.geojson`: BTS, MRT and Airport Rail Link platforms and stations.
+- `overlays.geojson`: Victory Monument rings (200 and 300 m) and the 15 m road bands that touch ย.10, each with its ordinance, rule and confidence.
 
 ## App layout
 
@@ -150,7 +157,7 @@ Tests: Vitest unit tests for the rules engine, envelope and generators against h
 Plot 40 m × 60 m (2,400 m²), long side on a 20 m road, condo:
 - `GFA_max` = 19,200 m². At full FAR it is extra-large (≥ 10,000 m²). MR 33 applies whatever the height.
 - MR 33 access: 40 m frontage on a 20 m road passes. Total floor area is ≤ 30,000 m² and the 10 m road tier applies.
-- Road setback: max(20 / 10, 6) = 6 m. Other sides 6 m. Buildable high-rise footprint: 28 × 48 m = 1,344 m².
+- Road setback: max(20 / 10, 6) = 6 m (MR 33 clause 4). Other sides 6 m. Basement footprint the same. Buildable high-rise footprint: 28 × 48 m = 1,344 m².
 - Height plane at the front of the buildable area: 2 × (20 + 6) = 52 m. At the back: 2 × (20 + 34) = 108 m.
 - Building-law open space: 30% × 2,400 = 720 m². Plan open space at full FAR: 4% × 19,200 = 768 m² (384 m² planted). So the plan binds: footprint at ground ≤ 1,632 m², which the 1,344 m² buildable area already satisfies.
 - Parking at 45 m² units, 0.8 net-to-gross: about 341 units. Units under 60 m² don't trigger the per-unit rate. The large-building floor applies instead: 19,200 / 120 = 160 spaces, about 4,800 m² of parking.
