@@ -1,0 +1,19 @@
+name: Fetch official BMA zoning
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 scripts/data/fetch_bma_zoning.py bma-zoning
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bma-zoning
+          path: bma-zoning/
