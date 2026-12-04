@@ -6,3 +6,10 @@ dist/
 
 # Raw downloads and intermediate data (large, rebuilt by scripts/data)
 research/data/
+*.log
+dist-ssr
+*.local
+.vscode/*
+.idea
+test-results/
+playwright-report/
