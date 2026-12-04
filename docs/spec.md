@@ -63,11 +63,11 @@ Start from the plot polygon. Subtract a band along each edge, with the band widt
 
 "From centreline" converts to a plot-line distance of `max(0, d − width / 2)`.
 
-Implementation: `buildable = plot − ⋃ band(edge_i, s_i)`. Here `band` is the edge buffered by `s_i` with flat ends. This works for concave plots and gives different distances per edge. Both footprints are computed because the rules differ; each design uses the one matching its class. The fire lane is read as 6 m of clear ground inside the plot on every side. MR 33 clause 3 allows it inside setback zones, so it overlaps the road setback rather than adding to it.
+Implementation: `buildable = plot − ⋃ band(edge_i, s_i)`. Here `band` is the edge buffered by `s_i` with flat ends. This works for concave plots and gives different distances per edge. Both footprints are computed because the rules differ; each design uses the one matching its class. The fire lane is read as 6 m of clear ground inside the plot on every side. MR 33 clause 3 allows it inside setback zones. It therefore overlaps the road setback rather than adding to it.
 
 **Corner splay (BMA 51):** if two frontage edges meet at less than 135° and either road is 3 to 8 m wide, cut a 4 m chamfer at that corner first.
 
-**Front open space (BMA 52(6), 53):** buildings over 3 storeys need a 12 m deep front open space unless clause 53 applies. Clause 53: the road-facing side is longer than 1/8 of the building perimeter and within 20 m of the road. This depends on the design, not the plot, so it is a design check. The envelope shows the 20 m line from the road as a guide.
+**Front open space (BMA 52(6), 53):** buildings over 3 storeys need a 12 m deep front open space unless clause 53 applies. Clause 53: the road-facing side is longer than 1/8 of the building perimeter and within 20 m of the road. It depends on the design rather than the plot. That makes it a design check. The envelope shows the 20 m line from the road as a guide.
 
 ### 2. Height ceiling
 
@@ -94,7 +94,7 @@ Parking area estimate: 30 m² per space including aisles and ramps. Basement fir
 
 **B. Point tower, maximum open ground.** No podium. A compact tower (aspect ratio ≤ 1.5) placed as far from the controlling road as the buildable footprint allows. That gives the height plane the most room for floors. All parking in basements. Good open space numbers, tallest result.
 
-**C. Below MR 33.** Stays under 23 m (7 floors residential) **and** under 10,000 m². None of the MR 33 rules apply and the smaller setbacks are used. Usually uses less than the full FAR. This is the design that still passes when the plot fails the MR 33 access rules, for example on a soi under 10 m wide.
+**C. Below MR 33.** Stays under 23 m (7 floors residential) **and** under 10,000 m². None of the MR 33 rules apply and the smaller setbacks are used. Usually uses less than the full FAR. This is the design that still passes when the plot fails the MR 33 access rules (for example on a soi under 10 m wide).
 
 Each generator finds its footprint by searching for the largest rectangle of the required depth inside the buildable polygon. The search rotates the polygon into the controlling road's frame, rasterises it at 0.5 m and uses the maximal-rectangle histogram method. If no rectangle fits, the generator returns "does not fit" with the reason instead of a broken design.
 
@@ -109,9 +109,9 @@ Every design gets every applicable item with a status: **pass**, **fail** or **n
 | Onward road | Clause 36 frontage length and onward-road condition, when a road-width exception is used | BCP 36 |
 | FAR | GFA ≤ 8 × A | BCP 17 |
 | Plan open space | Open ground ≥ 4% of GFA, planted ≥ half of that | BCP 17 |
-| Building-law open space | ≥ 30% / 10% of plot, and ≥ 30% / 10% of the largest floor | BMA 52, MR 55 33 |
+| Building-law open space | ≥ 30% / 10% of plot and ≥ 30% / 10% of the largest floor | BMA 52, MR 55 33 |
 | Road setback | Every mass outside its road band | BMA 50, MR 55 41 |
-| Front open space | 12 m front space, or the clause 53 exemption | BMA 52(6), 53 |
+| Front open space | 12 m front space or the clause 53 exemption | BMA 52(6), 53 |
 | Height plane | Every mass vertex below `h_max` | MR 55 44 to 46, BMA 49 |
 | Corner length | Length along the narrower road ≤ 60 m (corner plots) | MR 55 46 |
 | Boundary distances | Low-rise: 2 m / 3 m openings, 1 m / 2 m clear | BMA 54, 55 |
@@ -136,7 +136,7 @@ All static files, prepared by scripts in `scripts/data/`:
 
 - **Left panel:** inputs (type, type details, frontage roads and widths).
 - **Centre:** map with plot drawing on top of a 3D view of the real site (context buildings extruded to their heights, the envelope as a translucent volume, the selected design as solid masses).
-- **Right panel:** rules that apply (numbers and clauses), design cards A, B and C with key numbers, and the selected design's checklist.
+- **Right panel:** rules that apply (numbers and clauses), design cards A, B and C with key numbers plus the selected design's checklist.
 - Toggle between "envelope" and each design in 3D. URL holds the state so a plot can be shared.
 
 ## Tech
@@ -148,9 +148,9 @@ Tests: Vitest unit tests for the rules engine, envelope and generators against h
 ## Hand-worked check (for tests)
 
 Plot 40 m × 60 m (2,400 m²), long side on a 20 m road, condo:
-- `GFA_max` = 19,200 m². At full FAR it is extra-large (≥ 10,000 m²), so MR 33 applies whatever the height.
-- MR 33 access: 40 m frontage on a 20 m road passes (total floor area ≤ 30,000 m², so the 10 m road tier applies).
+- `GFA_max` = 19,200 m². At full FAR it is extra-large (≥ 10,000 m²). MR 33 applies whatever the height.
+- MR 33 access: 40 m frontage on a 20 m road passes. Total floor area is ≤ 30,000 m² and the 10 m road tier applies.
 - Road setback: max(20 / 10, 6) = 6 m. Other sides 6 m. Buildable high-rise footprint: 28 × 48 m = 1,344 m².
 - Height plane at the front of the buildable area: 2 × (20 + 6) = 52 m. At the back: 2 × (20 + 34) = 108 m.
 - Building-law open space: 30% × 2,400 = 720 m². Plan open space at full FAR: 4% × 19,200 = 768 m² (384 m² planted). So the plan binds: footprint at ground ≤ 1,632 m², which the 1,344 m² buildable area already satisfies.
-- Parking at 45 m² units, 0.8 net-to-gross: about 341 units. Units under 60 m² don't trigger the per-unit rate, so the large-building floor applies: 19,200 / 120 = 160 spaces, about 4,800 m² of parking.
+- Parking at 45 m² units, 0.8 net-to-gross: about 341 units. Units under 60 m² don't trigger the per-unit rate. The large-building floor applies instead: 19,200 / 120 = 160 spaces, about 4,800 m² of parking.
