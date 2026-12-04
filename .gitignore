@@ -3,3 +3,6 @@ __pycache__/
 node_modules/
 dist/
 .env*
+
+# Raw downloads and intermediate data (large, rebuilt by scripts/data)
+research/data/
