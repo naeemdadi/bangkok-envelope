@@ -76,7 +76,7 @@ export interface UseLimit {
 }
 
 /** Gross floor area the BCP 17 use limits (and BMA 2548 for everyday-goods retail) allow on this plot. */
-export function useLimit(input: SiteInput): UseLimit {
+export function limitForUse(input: SiteInput): UseLimit {
   const d = input.details
   const station = nearStation(input)
   const byRoad = (roadM: number) => (!station && tierFrontage(input, roadM) ? roadM : undefined)

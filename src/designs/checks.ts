@@ -31,7 +31,7 @@ const groundMass = (d: Design): Mass => d.masses[0]
 const largestFloor = (d: Design) => Math.max(...d.masses.map((m) => Math.abs(signedArea(m.ring))))
 
 /** BCP 17 use limit. Returns whether the design relied on a BCP 36 road tier to go past the base limit. */
-function useCheck(input: SiteInput, d: Design, viaRoadM: number | undefined): { check: Check; viaRoad: boolean } {
+function checkUse(input: SiteInput, d: Design, viaRoadM: number | undefined): { check: Check; viaRoad: boolean } {
   const clause = 'BCP 2556 cl. 17'
   const t = input.type
   const ok = (check: Check) => ({ check, viaRoad: false })
@@ -72,7 +72,7 @@ export function designChecks(ctx: DesignContext, d: Design): Check[] {
   const add = (c: Check) => checks.push(c)
 
   add({ id: 'zone', status: !input.inZone ? 'fail' : input.nearZoneEdge ? 'warn' : 'pass', clause: 'BCP 2556 cl. 7, 17', note: input.nearZoneEdge ? 'nearZoneEdge' : undefined })
-  const use = useCheck(input, d, ctx.limit.viaRoadM)
+  const use = checkUse(input, d, ctx.limit.viaRoadM)
   add(use.check)
   if (use.viaRoad && ctx.limit.viaRoadM) add(roadTierCheck(input, ctx.limit.viaRoadM))
 

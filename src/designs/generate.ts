@@ -9,7 +9,7 @@ import {
   MAX_BASEMENT_LEVELS, MAX_FAR, MAX_PODIUM_FLOORS, MIN_OSR, MR33_FRONTAGE_M, MR33_LARGE_THRESHOLD_M2, MR33_ROAD_LARGE_M, PARKING_FLOOR_M, PARKING_M2_PER_SPACE,
   PLANTED_SHARE_OF_OPEN, PLOT_OPEN_OTHER, PLOT_OPEN_RESIDENTIAL,
 } from '../rules/constants'
-import { FLOOR_HEIGHT_M, RESIDENTIAL, parkingRequired, unitCount, useLimit } from '../rules/program'
+import { FLOOR_HEIGHT_M, RESIDENTIAL, parkingRequired, unitCount, limitForUse } from '../rules/program'
 import type { UseLimit } from '../rules/program'
 import type { Design, Mass, SiteInput } from '../rules/types'
 import { designChecks } from './checks'
@@ -48,7 +48,7 @@ export function designContext(input: SiteInput): DesignContext | null {
     plotArea: polygonArea([input.plot]),
     highFoot: buildableFootprint(input, true),
     lowFoot: buildableFootprint(input, false),
-    limit: useLimit(input),
+    limit: limitForUse(input),
   }
 }
 
