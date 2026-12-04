@@ -23,7 +23,7 @@ UTM = "EPSG:32647"
 OVERTURE_RELEASE = "2026-10-21.0"
 OVERTURE = f"s3://overturemaps-us-west-2/release/{OVERTURE_RELEASE}/theme=buildings/type=building/*"
 GBA = "s3://us-west-2.opendata.source.coop/tge-labs/globalbuildingatlas-lod1/e100_n15_e105_n10.parquet"
-GOOGLE_BASE = "https://storage.googleapis.com/open-buildings-temporal-data/v1/geotiffs/"
+GOOGLE_BASE = "https://storage.googleapis.com/open-buildings-temporal-data/v1/geotiffs/3"
 GOOGLE_TILES = [
     "0e2c_2023_06_30/tile_wHHmRWWfT5c.tif",
     "0e2c_2023_06_30/tile_2PjBfguk1SU.tif",

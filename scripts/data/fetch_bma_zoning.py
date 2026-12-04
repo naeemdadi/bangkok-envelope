@@ -8,26 +8,26 @@ import time
 import urllib.parse
 import urllib.request
 
-SERVICE = "https://3d-cpd.bangkok.go.th/ArcGIS/rest/services/DOL/LupDolWms/MapServer"
+# The server resets https connections; plain http works (public data, no secrets).
+SERVICE = "http://3d-cpd.bangkok.go.th/ArcGIS/rest/services/DOL/LupDolWms/MapServer"
 LAYERS = {0: "planned-roads", 1: "zoning"}
 BATCH = 100
 RETRIES = 4
 
 
 def get_json(url, params=None):
-    query = urllib.parse.urlencode({**(params or {}), "f": "json"})
-    full = f"{url}?{query}"
+    body = urllib.parse.urlencode({**(params or {}), "f": "json"}).encode()
     for attempt in range(RETRIES):
         try:
-            with urllib.request.urlopen(full, timeout=120) as resp:
+            with urllib.request.urlopen(urllib.request.Request(url, data=body), timeout=120) as resp:
                 data = json.load(resp)
             if "error" in data:
-                raise RuntimeError(f"{full}: {data['error']}")
+                raise RuntimeError(f"{url}: {data['error']}")
             return data
         except Exception as exc:
             print(f"attempt {attempt + 1} failed: {exc}", file=sys.stderr)
             time.sleep(5 * (attempt + 1))
-    raise RuntimeError(f"giving up on {full}")
+    raise RuntimeError(f"giving up on {url}")
 
 
 def fetch_layer(layer_id, out_sr):
