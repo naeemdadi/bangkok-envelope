@@ -130,14 +130,15 @@ Every design gets every applicable item with a status: **pass**, **fail** or **n
 
 ## Data the app ships
 
-All static files, prepared by scripts in `scripts/data/`:
+All static files in `public/data/`, built by `scripts/data/build_site_data.py` (blended heights come from `build_buildings.py` first):
 
-- `zones.geojson`: ย.10 areas and their neighbouring zones (for edge warnings and context colours).
-- `planned-roads.geojson`: BMA planned roads with right-of-way widths.
-- `buildings/<area>.json`: context buildings per ย.10 area with blended heights, coordinates rounded to 6 decimals.
-- `roads.geojson`: OSM roads within 300 m of ย.10 with class (for frontage suggestions).
-- `platforms.geojson`: BTS, MRT and Airport Rail Link platforms and stations.
-- `overlays.geojson`: Victory Monument rings (200 and 300 m) and the 15 m road bands that touch ย.10, each with its ordinance, rule and confidence.
+- `zones.geojson`: the 13 ย.10 areas (`area` 0 to 12) and the neighbouring zones within 500 m, for edge warnings and context colours.
+- `areas.json`: per area its centroid, bbox, size and nearest station (for the area picker).
+- `planned-roads.geojson`: BMA planned roads near ย.10 with right-of-way widths.
+- `roads.geojson`: Overture roads within 300 m of ย.10 with class and name (for frontage suggestions). Footways and paths dropped.
+- `transit.geojson`: 26 BTS, MRT and ARL stations within 800 m of ย.10 and the 33 mapped platforms matched to them. Diesel SRT stations and bus stops are left out. Stations with no mapped platform fall back to the station point.
+- `overlays.geojson`: Victory Monument rings (height caps, plus the materials note) and a 40 m corridor around each overlay road. A frontage edge inside a corridor gets the 15 m band measured from that edge.
+- `buildings/<area>.geojson`: context buildings within 300 m of each area. Properties `h` (height in m) and `s` (source: `o` OSM height, `f` OSM floors, `g` Google 2.5D, `a` GlobalBuildingAtlas, `d` default). Loaded per area on demand (0.2 to 2.5 MB each).
 
 ## App layout
 
