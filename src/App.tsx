@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 import { decodeState, encodeState } from './app/urlState'
 import type { AppState, View } from './app/urlState'
-import { APP } from './constants/copy'
+import { APP, MAP } from './constants/copy'
 import { analysePlot } from './data/plotSite'
 import type { FrontageOverride } from './data/plotSite'
 import { loadSiteData } from './data/siteData'
@@ -30,6 +30,7 @@ export default function App() {
   const [drawToken, setDrawToken] = useState(0)
   const [clearToken, setClearToken] = useState(0)
   const [drawing, setDrawing] = useState(false)
+  const [hoverEdge, setHoverEdge] = useState<number | null>(null)
 
   useEffect(() => {
     loadSiteData().then(setData, () => setFailed(true))
@@ -73,6 +74,18 @@ export default function App() {
       ],
     }
   }, [result, analysis])
+  const edges = useMemo(() => {
+    if (!analysis) return null
+    const frontages = analysis.input.frontages
+    return {
+      plot: analysis.plot,
+      frontage: frontages.map((f) => f.edge),
+      labels: analysis.edges.map((e) => {
+        const f = frontages.find((fr) => fr.edge === e.index)
+        return MAP.edgeLabel(e.index + 1, e.road?.name ?? null, f ? f.widthM : null)
+      }),
+    }
+  }, [analysis])
   const envelopeOpacity = view === 'envelope' ? ENVELOPE_OPACITY.envelope : ENVELOPE_OPACITY.design
 
   if (failed) return <div className="splash">{APP.loadError}</div>
@@ -104,13 +117,12 @@ export default function App() {
           update({ area: a })
           if (state.plot) setClearToken((n) => n + 1)
         }} onType={setType} onDetails={setDetails} onOverride={setOverride}
-        onDraw={() => setDrawToken((n) => n + 1)} onClear={() => setClearToken((n) => n + 1)}
+        onHoverEdge={setHoverEdge} onDraw={() => setDrawToken((n) => n + 1)} onClear={() => setClearToken((n) => n + 1)}
       />
       <main className="map-wrap">
         <MapView
           data={data} area={area} plot={state.plot} drawToken={drawToken} clearToken={clearToken}
-          edges={analysis ? { plot: analysis.plot, frontage: analysis.input.frontages.map((f) => f.edge) } : null}
-          masses={masses} envelope={envelope} envelopeOpacity={envelopeOpacity} onPlot={setPlot} onDrawing={setDrawing}
+          edges={edges} masses={masses} envelope={envelope} envelopeOpacity={envelopeOpacity} hoverEdge={hoverEdge} onPlot={setPlot} onDrawing={setDrawing}
         />
       </main>
       <ResultsPanel

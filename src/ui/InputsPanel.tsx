@@ -17,6 +17,7 @@ interface Props {
   onType: (type: BuildingType) => void
   onDetails: (patch: Partial<TypeDetails>) => void
   onOverride: (edge: number, patch: Partial<FrontageOverride>) => void
+  onHoverEdge: (edge: number | null) => void
   onDraw: () => void
   onClear: () => void
 }
@@ -47,7 +48,7 @@ function NumberField({ label, value, range, onChange }: {
   )
 }
 
-export function InputsPanel({ areas, selectedArea, state, analysis, drawing, onArea, onType, onDetails, onOverride, onDraw, onClear }: Props) {
+export function InputsPanel({ areas, selectedArea, state, analysis, drawing, onArea, onType, onDetails, onOverride, onHoverEdge, onDraw, onClear }: Props) {
   const { type, details } = state
   const showEdges = analysis && !analysis.problem && analysis.input.inZone
   return (
@@ -105,7 +106,11 @@ export function InputsPanel({ areas, selectedArea, state, analysis, drawing, onA
           {analysis.edges.map((e) => {
             const f = analysis.input.frontages.find((fr) => fr.edge === e.index)
             return (
-              <div key={e.index} className={`edge ${f ? 'edge-road' : ''}`}>
+              <div
+                key={e.index} className={`edge ${f ? 'edge-road' : ''}`}
+                onMouseEnter={() => onHoverEdge(e.index)} onMouseLeave={() => onHoverEdge(null)}
+                onFocus={() => onHoverEdge(e.index)} onBlur={() => onHoverEdge(null)}
+              >
                 <label className="check">
                   <input type="checkbox" checked={!!f} onChange={(ev) => onOverride(e.index, { enabled: ev.target.checked })} />
                   <strong>{INPUTS.edgeLabel(e.index, e.lengthM)}</strong>
