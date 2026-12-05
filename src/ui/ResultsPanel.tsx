@@ -40,6 +40,8 @@ function RulesSummary({ ctx, analysis }: { ctx: DesignContext; analysis: PlotAna
   const low = edgeSetbacks(input, false)
   const lowRoads = low.flatMap((m, i) => (roadEdges.has(i) ? [RESULTS.setbackEdge(i, m)] : []))
   const lowOther = low.filter((_, i) => !roadEdges.has(i))
+  const viaRoad = ctx.limit.viaRoadM
+  const viaRoadConfirmed = !!viaRoad && input.frontages.some((f) => f.widthM >= viaRoad && f.widthConfirmed && f.onwardConfirmed)
   const setbacksLow = [...lowRoads, ...(lowOther.length ? [RESULTS.setbackOthers(Math.max(...lowOther))] : [])].join(' · ')
   return (
     <section aria-label={RESULTS.rulesHeading}>
@@ -50,7 +52,7 @@ function RulesSummary({ ctx, analysis }: { ctx: DesignContext; analysis: PlotAna
         <Row label={RESULTS.openSpace} value={RESULTS.openSpaceValue(plotArea * MAX_FAR * MIN_OSR)} />
         <Row label={RESULTS.setbacks} value={`${RESULTS.setbacksLow(setbacksLow)}. ${RESULTS.setbacksHigh(MR33_BOUNDARY_M)}`} />
         <Row label={RESULTS.heightControl} value={`${RESULTS.heightControlValue}${ctx.control.note ? `. ${NOTE[ctx.control.note]}` : ''}`} />
-        <Row label={RESULTS.useLimit} value={RESULTS.useLimitValue(ctx.limit.maxGfaM2, ctx.limit.viaRoadM)} />
+        <Row label={RESULTS.useLimit} value={RESULTS.useLimitValue(ctx.limit.maxGfaM2, ctx.limit.viaRoadM, viaRoadConfirmed)} />
         <Row
           label={RESULTS.station}
           value={input.station ? RESULTS.stationValue(input.station.name, input.station.distanceM, input.station.fromPlatform) : RESULTS.noStation}

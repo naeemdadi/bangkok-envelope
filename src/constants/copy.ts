@@ -85,10 +85,10 @@ export const RESULTS = {
   overlays: 'Overlays',
   noOverlay: 'None found',
   useLimit: 'Use limit',
-  useLimitValue: (maxGfa: number, viaRoadM?: number) =>
+  useLimitValue: (maxGfa: number, viaRoadM?: number, roadConfirmed = false) =>
     Number.isFinite(maxGfa)
       ? `Up to ${Math.round(maxGfa).toLocaleString()} m² for the use itself (parking not counted)`
-      : viaRoadM ? `No limit with a ${viaRoadM} m road (confirm it)` : 'No size limit',
+      : viaRoadM ? `No limit with a ${viaRoadM} m road${roadConfirmed ? '' : ' (confirm it)'}` : 'No size limit',
   overlayCap: (m: number, partial: boolean) => `Height cap ${m} m${partial ? ' (plot partly inside)' : ''}`,
   overlayBand: (edge: number, m: number) => `15 m road band on edge ${edge + 1} (${m} m max)`,
   limit: 'limit',
