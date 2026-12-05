@@ -122,7 +122,7 @@ export default function App() {
       <main className="map-wrap">
         <MapView
           data={data} area={area} plot={state.plot} drawToken={drawToken} clearToken={clearToken}
-          edges={edges} masses={masses} envelope={envelope} envelopeOpacity={envelopeOpacity} hoverEdge={hoverEdge} onPlot={setPlot} onDrawing={setDrawing}
+          edges={edges} masses={masses} envelope={envelope} envelopeOpacity={envelopeOpacity} hoverEdge={hoverEdge} designKey={design ? `${design.id}-${design.kind}-${state.type}` : null} onPlot={setPlot} onDrawing={setDrawing}
         />
       </main>
       <ResultsPanel

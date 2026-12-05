@@ -127,3 +127,11 @@ button.primary.drawing { background: #fff; color: var(--accent); }
 .map-tools button { background: rgb(255 255 255 / 0.95); box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); font-size: 13px; }
 .map-tools button:disabled { opacity: 0.5; cursor: default; }
 .edge:hover { border-color: var(--accent); }
+.swatch-ramp { height: 10px; border-radius: 2px; }
+.map-tooltip {
+  position: absolute; z-index: 2; pointer-events: none; display: flex; flex-direction: column; gap: 2px;
+  padding: 7px 10px; border-radius: 8px; background: rgb(17 24 39 / 0.9); color: #f9fafb; font-size: 12px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.18); white-space: nowrap;
+}
+.map-tooltip span { color: #d1d5db; }
+.map-tooltip.flip { transform: translateX(-100%); }

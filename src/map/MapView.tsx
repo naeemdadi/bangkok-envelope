@@ -46,6 +46,7 @@ interface Props {
   envelope: { origin: LngLat; volumes: EnvelopeVolume[] } | null
   envelopeOpacity: number
   hoverEdge: number | null
+  designKey: string | null
   onPlot: (plot: LngLat[] | null) => void
   onDrawing: (drawing: boolean) => void
 }
@@ -55,7 +56,23 @@ const FIT_PADDING = { top: 70, right: 60, bottom: 200, left: 60 }
 const VIEW_3D = { pitch: 55, bearing: -20 }
 const EDGE_LABEL_OFFSET_M = 9
 const FLOOR_GAP_M = 0.5
-const CONTEXT_OPACITY = { idle: 0.9, focus: 0.55 }
+const CONTEXT_OPACITY = { idle: 0.92, focus: 0.6 }
+const GROW_MS = 800
+const ZONE_LABEL_MAX_ZOOM = 16
+const CAMERA_MS = 900
+const STOREY_M = 3.2
+const TOOLTIP_OFFSET_PX = 14
+const CONTEXT_RAMP: ExpressionSpecification = [
+  'interpolate', ['linear'], ['get', 'h'],
+  0, '#f1e7d6', 12, '#e8dccb', 30, '#d5d6d6', 70, '#b3bcc8', 150, '#8f9cb0',
+]
+const CONTEXT_RAMP_CSS = 'linear-gradient(90deg, #f1e7d6, #d5d6d6, #8f9cb0)'
+const SKY = {
+  'sky-color': '#bcd6ee', 'horizon-color': '#f3eee6', 'fog-color': '#f1ede6',
+  'sky-horizon-blend': 0.7, 'horizon-fog-blend': 0.8, 'fog-ground-blend': 0.25,
+}
+
+interface Hover { x: number; y: number; flip: boolean; title: string; lines: string[] }
 const METRES_PER_DEG_LAT = 110_540
 const METRES_PER_DEG_LNG_EQUATOR = 111_320
 
@@ -65,8 +82,8 @@ function plotBounds(plot: LngLat[]) {
   return plot.reduce((b, p) => b.extend(p), new LngLatBounds(plot[0], plot[0]))
 }
 
-// Edge midpoints moved a few metres outside the plot, so labels clear Terra Draw's midpoint handles
-function edgeLabelPoints(ring: LngLat[]): LngLat[] {
+// Small-area equirectangular metres; plenty for one plot
+function localMetres(ring: LngLat[]) {
   const kx = METRES_PER_DEG_LNG_EQUATOR * Math.cos((ring[0][1] * Math.PI) / 180)
   const ky = METRES_PER_DEG_LAT
   const local = ring.map(([lng, lat]) => [lng * kx, lat * ky])
@@ -74,6 +91,12 @@ function edgeLabelPoints(ring: LngLat[]): LngLat[] {
     const b = local[(i + 1) % local.length]
     return s + a[0] * b[1] - b[0] * a[1]
   }, 0)
+  return { kx, ky, local, twiceArea }
+}
+
+// Edge midpoints moved a few metres outside the plot, so labels clear Terra Draw's midpoint handles
+function edgeLabelPoints(ring: LngLat[]): LngLat[] {
+  const { kx, ky, local, twiceArea } = localMetres(ring)
   const outward = twiceArea > 0 ? 1 : -1
   return local.map((a, i) => {
     const b = local[(i + 1) % local.length]
@@ -91,15 +114,19 @@ function floorSlabs(masses: MassView[]) {
     const h = (m.top - m.base) / floors
     const color = COLORS[m.use as keyof typeof COLORS] ?? COLORS.block
     const alt = COLORS[`${m.use}Alt` as keyof typeof COLORS] ?? color
+    const footprintM2 = Math.round(Math.abs(localMetres(m.ring).twiceArea) / 2)
     return Array.from({ length: floors }, (_, i) => ({
       type: 'Feature' as const,
       geometry: { type: 'Polygon' as const, coordinates: [closed(m.ring)] },
-      properties: { base: m.base + i * h, top: m.base + (i + 1) * h - Math.min(FLOOR_GAP_M, h / 4), color: i % 2 ? alt : color },
+      properties: {
+        base: m.base + i * h, top: m.base + (i + 1) * h - Math.min(FLOOR_GAP_M, h / 4), color: i % 2 ? alt : color,
+        use: m.use, floors, heightM: m.top - m.base, footprintM2,
+      },
     }))
   })
 }
 
-export function MapView({ data, area, plot, drawToken, clearToken, edges, masses, envelope, envelopeOpacity, hoverEdge, onPlot, onDrawing }: Props) {
+export function MapView({ data, area, plot, drawToken, clearToken, edges, masses, envelope, envelopeOpacity, hoverEdge, designKey, onPlot, onDrawing }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const drawRef = useRef<TerraDraw | null>(null)
@@ -109,6 +136,7 @@ export function MapView({ data, area, plot, drawToken, clearToken, edges, masses
   const [ready, setReady] = useState(false)
   const [buildingCount, setBuildingCount] = useState(0)
   const [topView, setTopView] = useState(false)
+  const [hover, setHover] = useState<Hover | null>(null)
   useEffect(() => {
     onPlotRef.current = onPlot
     onDrawingRef.current = onDrawing
@@ -175,6 +203,13 @@ export function MapView({ data, area, plot, drawToken, clearToken, edges, masses
           emit()
         })
       })
+      map.on('mousemove', (e) => {
+        if (draw.getMode() === 'polygon') return setHover(null)
+        const f = map.queryRenderedFeatures(e.point, { layers: ['masses', 'context'] })[0]
+        const flip = e.point.x > map.getContainer().clientWidth / 2
+        setHover(f ? { x: e.point.x, y: e.point.y, flip, ...describe(f.layer.id, f.properties) } : null)
+      })
+      map.on('mouseout', () => setHover(null))
       drawRef.current = draw
       setReady(true)
     })
@@ -294,13 +329,36 @@ export function MapView({ data, area, plot, drawToken, clearToken, edges, masses
     map.setPaintProperty('plot-edge-labels', 'text-halo-color', ['case', hovered, COLORS.accent, ['get', 'frontage'], COLORS.frontageDark, COLORS.edge])
   }, [ready, hoverEdge])
 
+  // A newly chosen design rises from the ground and the camera frames the plot; plot edits update in place
+  const shownDesign = useRef<string | null>(null)
+  const growFrame = useRef(0)
   useEffect(() => {
     if (!ready) return
-    ;(mapRef.current!.getSource('masses') as GeoJSONSource).setData({
-      type: 'FeatureCollection',
-      features: floorSlabs(masses),
-    })
-  }, [ready, masses])
+    const map = mapRef.current!
+    ;(map.getSource('masses') as GeoJSONSource).setData({ type: 'FeatureCollection', features: floorSlabs(masses) })
+    if (!designKey || designKey === shownDesign.current) {
+      shownDesign.current = designKey
+      return
+    }
+    shownDesign.current = designKey
+    const grow = (k: number) => {
+      map.setPaintProperty('masses', 'fill-extrusion-height', ['*', ['get', 'top'], k])
+      map.setPaintProperty('masses', 'fill-extrusion-base', ['*', ['get', 'base'], k])
+    }
+    cancelAnimationFrame(growFrame.current)
+    if (plot) map.fitBounds(plotBounds(plot), { padding: FIT_PADDING, maxZoom: 18, pitch: map.getPitch(), bearing: map.getBearing(), duration: CAMERA_MS })
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return grow(1)
+    const start = performance.now()
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / GROW_MS)
+      grow(1 - (1 - t) ** 3)
+      if (t < 1) growFrame.current = requestAnimationFrame(step)
+    }
+    grow(0)
+    growFrame.current = requestAnimationFrame(step)
+    // The camera follows a design change only, not every plot edit
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, masses, designKey])
 
   useEffect(() => {
     if (!ready) return
@@ -323,6 +381,12 @@ export function MapView({ data, area, plot, drawToken, clearToken, edges, masses
     <>
       <div ref={container} className="map" data-testid="map" />
       {!ready && <div className="map-loading" role="status">{MAP.loading}</div>}
+      {hover && (
+        <div className={`map-tooltip ${hover.flip ? 'flip' : ''}`} style={{ left: hover.x + (hover.flip ? -TOOLTIP_OFFSET_PX : TOOLTIP_OFFSET_PX), top: hover.y + TOOLTIP_OFFSET_PX }}>
+          <strong>{hover.title}</strong>
+          {hover.lines.map((l) => <span key={l}>{l}</span>)}
+        </div>
+      )}
       {ready && (
         <div className="map-tools" role="group" aria-label={MAP.viewControls}>
           <button type="button" onClick={fitPlot} disabled={!plot}>{MAP.fitPlot}</button>
@@ -332,6 +396,22 @@ export function MapView({ data, area, plot, drawToken, clearToken, edges, masses
       <Legend plot={!!edges} highEnvelope={!!envelope?.volumes.some((v) => v.color === ENVELOPE_COLORS.high)} lowEnvelope={!!envelope} design={masses} />
     </>
   )
+}
+
+function describe(layer: string, p: Record<string, unknown>): Omit<Hover, 'x' | 'y' | 'flip'> {
+  if (layer === 'masses') {
+    const floors = Number(p.floors)
+    const footprint = Number(p.footprintM2)
+    return {
+      title: MAP.massNames[p.use as keyof typeof MAP.massNames] ?? MAP.massNames.block,
+      lines: [MAP.hoverFloors(floors, Number(p.heightM)), MAP.hoverArea(footprint, footprint * floors)],
+    }
+  }
+  const h = Number(p.h)
+  return {
+    title: MAP.hoverBuilding,
+    lines: [MAP.hoverHeight(h, Math.max(1, Math.round(h / STOREY_M))), MAP.heightSources[p.s as keyof typeof MAP.heightSources] ?? ''],
+  }
 }
 
 function Legend({ plot, highEnvelope, lowEnvelope, design }: { plot: boolean; highEnvelope: boolean; lowEnvelope: boolean; design: MassView[] }) {
@@ -347,7 +427,7 @@ function Legend({ plot, highEnvelope, lowEnvelope, design }: { plot: boolean; hi
     { color: COLORS.edge, label: MAP.legendEdge, kind: 'line', show: plot },
     { color: COLORS.tower, label: MAP.legendTower, kind: 'fill', show: design.some((m) => m.use === 'tower' || m.use === 'block') },
     { color: COLORS.podium, label: MAP.legendPodium, kind: 'fill', show: design.some((m) => m.use === 'podium' || m.use === 'parking') },
-    { color: COLORS.context, label: MAP.legendContext, kind: 'fill', show: true },
+    { color: CONTEXT_RAMP_CSS, label: MAP.legendContext, kind: 'ramp', show: true },
   ]
   return (
     <details className="legend" open>
@@ -355,7 +435,7 @@ function Legend({ plot, highEnvelope, lowEnvelope, design }: { plot: boolean; hi
       <div className="legend-items">
         {items.filter((i) => i.show).map((i) => (
           <span key={i.label} className="legend-item">
-            <span className={`swatch swatch-${i.kind}`} style={i.kind === 'dash' ? { borderColor: i.color } : { background: i.color, borderColor: i.color }} />
+            <span className={`swatch swatch-${i.kind}`} style={i.kind === 'dash' ? { borderColor: i.color } : i.kind === 'ramp' ? { background: i.color } : { background: i.color, borderColor: i.color }} />
             {i.label}
           </span>
         ))}
@@ -369,6 +449,7 @@ function addStaticLayers(map: MapLibreMap, data: SiteData) {
   for (const layer of map.getStyle().layers ?? []) if (layer.id.includes('building')) map.setLayoutProperty(layer.id, 'visibility', 'none')
 
   map.setLight({ anchor: 'map', position: [1.4, 210, 35], intensity: 0.35, color: '#ffffff' })
+  map.setSky(SKY)
 
   // ย.10 stays clear and outlined; every other zone gets a white wash so the drawable area stands out
   map.addSource('zones', { type: 'geojson', data: data.zones })
@@ -377,7 +458,7 @@ function addStaticLayers(map: MapLibreMap, data: SiteData) {
   map.addLayer({ id: 'zones-fill', type: 'fill', source: 'zones', filter: isY10, paint: { 'fill-color': COLORS.y10, 'fill-opacity': 0.07 } })
   map.addLayer({ id: 'zones-casing', type: 'line', source: 'zones', filter: isY10, paint: { 'line-color': '#ffffff', 'line-width': 6, 'line-opacity': 0.9 } })
   map.addLayer({ id: 'zones-line', type: 'line', source: 'zones', filter: isY10, paint: { 'line-color': COLORS.y10, 'line-width': 3 } })
-  map.addLayer({ id: 'zones-label', type: 'symbol', source: 'zones', layout: { 'text-font': LABEL_FONT, 'text-field': ['get', 'zone'], 'text-size': ['case', isY10, 14, 11], 'symbol-placement': 'point' }, paint: { 'text-color': ['case', isY10, '#5b4636', '#9ca3af'], 'text-halo-color': '#fff', 'text-halo-width': 1.5 } })
+  map.addLayer({ id: 'zones-label', type: 'symbol', source: 'zones', maxzoom: ZONE_LABEL_MAX_ZOOM, layout: { 'text-font': LABEL_FONT, 'text-field': ['get', 'zone'], 'text-size': ['case', isY10, 14, 11], 'symbol-placement': 'point' }, paint: { 'text-color': ['case', isY10, '#5b4636', '#9ca3af'], 'text-halo-color': '#fff', 'text-halo-width': 1.5 } })
 
   map.addSource('overlays', { type: 'geojson', data: data.overlays })
   map.addLayer({ id: 'overlays-fill', type: 'fill', source: 'overlays', filter: ['==', ['get', 'kind'], 'height_cap'], paint: { 'fill-color': COLORS.overlay, 'fill-opacity': 0.08 } })
@@ -392,7 +473,7 @@ function addStaticLayers(map: MapLibreMap, data: SiteData) {
   map.addLayer({ id: 'transit-label', type: 'symbol', source: 'transit', filter: ['==', ['get', 'kind'], 'station'], layout: { 'text-font': LABEL_FONT, 'text-field': ['coalesce', ['get', 'name_en'], ['get', 'name']], 'text-size': 11, 'text-offset': [0, 1.2] }, paint: { 'text-color': COLORS.transit, 'text-halo-color': '#fff', 'text-halo-width': 1.5 } })
 
   map.addSource('context', { type: 'geojson', data: EMPTY })
-  map.addLayer({ id: 'context', type: 'fill-extrusion', source: 'context', paint: { 'fill-extrusion-color': COLORS.context, 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': CONTEXT_OPACITY.idle } })
+  map.addLayer({ id: 'context', type: 'fill-extrusion', source: 'context', paint: { 'fill-extrusion-color': CONTEXT_RAMP, 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': CONTEXT_OPACITY.idle } })
 
   map.addSource('masses', { type: 'geojson', data: EMPTY })
   map.addLayer({ id: 'masses', type: 'fill-extrusion', source: 'masses', paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-opacity': 1 } })
