@@ -1,6 +1,7 @@
 import type { FrontageOverride } from '../data/plotSite'
 import type { LngLat } from '../geo/types'
 import { DEFAULT_DETAILS } from '../rules/program'
+import { DETAIL_LIMITS, ROAD_WIDTH_LIMIT, clamp } from './limits'
 import { BUILDING_TYPES } from '../rules/types'
 import type { BuildingType, TypeDetails } from '../rules/types'
 
@@ -53,14 +54,21 @@ export function decodeState(hash: string): AppState {
     const [i, enabled, width, confirmed, onward] = part.split(':')
     const idx = Number(i)
     if (!Number.isInteger(idx)) continue
+    const w = Number(width)
     s.overrides[idx] = {
-      enabled: enabled === '1', widthM: width ? Number(width) : undefined,
+      enabled: enabled === '1', widthM: width && Number.isFinite(w) ? clamp(w, ROAD_WIDTH_LIMIT) : undefined,
       widthConfirmed: confirmed === '1', onwardConfirmed: onward === '1',
     }
   }
   const d = q.get('d')?.split(',')
   if (d?.length === 4 && d.slice(0, 3).every((v) => Number.isFinite(Number(v)))) {
-    s.details = { unitSizeM2: Number(d[0]), netToGross: Number(d[1]), lobbyShare: Number(d[2]), everydayGoods: d[3] === '1' }
+    const noUnits = s.type === 'office' || s.type === 'retail'
+    s.details = {
+      unitSizeM2: noUnits ? 0 : clamp(Number(d[0]), DETAIL_LIMITS.unitSizeM2),
+      netToGross: clamp(Number(d[1]), DETAIL_LIMITS.netToGross),
+      lobbyShare: clamp(Number(d[2]), DETAIL_LIMITS.lobbyShare),
+      everydayGoods: d[3] === '1',
+    }
   }
   return s
 }

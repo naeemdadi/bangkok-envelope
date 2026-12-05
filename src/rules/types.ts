@@ -94,6 +94,8 @@ export interface Mass {
 
 export interface Design {
   id: 'A' | 'B' | 'C'
+  /** Massing scheme; A and B switch to low-rise schemes where a high-rise can't stand. */
+  kind: 'podiumSlab' | 'pointTower' | 'lowBar' | 'lowBlock' | 'belowHighRise'
   /** Empty when the design doesn't fit; `reason` says why. */
   masses: Mass[]
   reason?: 'noBuildable' | 'noFrontage' | 'tooSmall'

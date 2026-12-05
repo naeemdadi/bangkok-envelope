@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { DETAIL_LIMITS, ROAD_WIDTH_LIMIT } from '../app/limits'
 import type { AppState } from '../app/urlState'
 import { INPUTS, TYPE_NAMES } from '../constants/copy'
 import type { FrontageOverride, PlotAnalysis } from '../data/plotSite'
@@ -7,8 +9,10 @@ import type { BuildingType, TypeDetails } from '../rules/types'
 
 interface Props {
   areas: AreaInfo[]
+  selectedArea: number
   state: AppState
   analysis: PlotAnalysis | null
+  drawing: boolean
   onArea: (area: number) => void
   onType: (type: BuildingType) => void
   onDetails: (patch: Partial<TypeDetails>) => void
@@ -17,30 +21,40 @@ interface Props {
   onClear: () => void
 }
 
-function NumberField({ label, value, step, min, max, onChange }: {
-  label: string; value: number; step: number; min: number; max: number; onChange: (v: number) => void
+/** Number input that keeps what the user is typing and only reports values inside the range. */
+function NumberField({ label, value, range, onChange }: {
+  label: string; value: number; range: { min: number; max: number; step: number }; onChange: (v: number) => void
 }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const parsed = Number(draft)
+  const invalid = draft !== null && (draft.trim() === '' || !Number.isFinite(parsed) || parsed < range.min || parsed > range.max)
   return (
     <label className="field">
       <span>{label}</span>
       <input
-        type="number" value={value} step={step} min={min} max={max}
+        type="number" inputMode="decimal" step={range.step} min={range.min} max={range.max}
+        value={draft ?? String(value)} aria-invalid={invalid}
         onChange={(e) => {
-          const v = Number(e.target.value)
-          if (Number.isFinite(v) && v >= min && v <= max) onChange(v)
+          const raw = e.target.value
+          setDraft(raw)
+          const v = Number(raw)
+          if (raw.trim() !== '' && Number.isFinite(v) && v >= range.min && v <= range.max) onChange(v)
         }}
+        onBlur={() => setDraft(null)}
       />
+      {invalid && <span className="field-error">{INPUTS.rangeError(range.min, range.max)}</span>}
     </label>
   )
 }
 
-export function InputsPanel({ areas, state, analysis, onArea, onType, onDetails, onOverride, onDraw, onClear }: Props) {
+export function InputsPanel({ areas, selectedArea, state, analysis, drawing, onArea, onType, onDetails, onOverride, onDraw, onClear }: Props) {
   const { type, details } = state
+  const showEdges = analysis && !analysis.problem && analysis.input.inZone
   return (
     <aside className="panel panel-left" aria-label={INPUTS.panelLabel}>
       <label className="field">
         <span>{INPUTS.areaLabel}</span>
-        <select value={state.area} onChange={(e) => onArea(Number(e.target.value))}>
+        <select value={selectedArea} onChange={(e) => onArea(Number(e.target.value))}>
           {areas.map((a) => (
             <option key={a.area} value={a.area}>{INPUTS.areaOption(a.area, a.label_station, a.area_ha)}</option>
           ))}
@@ -48,10 +62,12 @@ export function InputsPanel({ areas, state, analysis, onArea, onType, onDetails,
       </label>
 
       <div className="button-row">
-        <button type="button" className="primary" onClick={onDraw}>{state.plot ? INPUTS.redrawPlot : INPUTS.drawPlot}</button>
-        {state.plot && <button type="button" onClick={onClear}>{INPUTS.clearPlot}</button>}
+        <button type="button" className={`primary ${drawing ? 'drawing' : ''}`} aria-pressed={drawing} onClick={onDraw}>
+          {drawing ? INPUTS.drawing : state.plot ? INPUTS.redrawPlot : INPUTS.drawPlot}
+        </button>
+        {state.plot && !drawing && <button type="button" onClick={onClear}>{INPUTS.clearPlot}</button>}
       </div>
-      <p className="hint">{INPUTS.drawHint}</p>
+      <p className="hint">{drawing ? INPUTS.drawingHint : INPUTS.drawHint}</p>
 
       <fieldset className="group">
         <legend>{INPUTS.typeLabel}</legend>
@@ -68,11 +84,11 @@ export function InputsPanel({ areas, state, analysis, onArea, onType, onDetails,
       <fieldset className="group">
         <legend>{INPUTS.detailsHeading}</legend>
         {type !== 'office' && type !== 'retail' && (
-          <NumberField label={INPUTS.unitSize(type)} value={details.unitSizeM2} step={1} min={15} max={500} onChange={(v) => onDetails({ unitSizeM2: v })} />
+          <NumberField label={INPUTS.unitSize(type)} value={details.unitSizeM2} range={DETAIL_LIMITS.unitSizeM2} onChange={(v) => onDetails({ unitSizeM2: v })} />
         )}
-        <NumberField label={INPUTS.netToGross} value={details.netToGross} step={0.01} min={0.4} max={0.95} onChange={(v) => onDetails({ netToGross: v })} />
+        <NumberField label={INPUTS.netToGross} value={details.netToGross} range={DETAIL_LIMITS.netToGross} onChange={(v) => onDetails({ netToGross: v })} />
         {type === 'hotel' && (
-          <NumberField label={INPUTS.lobbyShare} value={details.lobbyShare} step={0.01} min={0} max={0.3} onChange={(v) => onDetails({ lobbyShare: v })} />
+          <NumberField label={INPUTS.lobbyShare} value={details.lobbyShare} range={DETAIL_LIMITS.lobbyShare} onChange={(v) => onDetails({ lobbyShare: v })} />
         )}
         {type === 'retail' && (
           <label className="check" title={INPUTS.everydayGoodsHint}>
@@ -82,7 +98,7 @@ export function InputsPanel({ areas, state, analysis, onArea, onType, onDetails,
         )}
       </fieldset>
 
-      {analysis && (
+      {showEdges && (
         <fieldset className="group">
           <legend>{INPUTS.frontageHeading}</legend>
           <p className="hint">{INPUTS.frontageHint}</p>
@@ -102,7 +118,7 @@ export function InputsPanel({ areas, state, analysis, onArea, onType, onDetails,
                 {e.bandId && <p className="hint warn">{INPUTS.bandOnEdge}</p>}
                 {f && (
                   <div className="edge-fields">
-                    <NumberField label={INPUTS.roadWidth} value={f.widthM} step={0.5} min={2} max={100} onChange={(v) => onOverride(e.index, { widthM: v, widthConfirmed: true })} />
+                    <NumberField label={INPUTS.roadWidth} value={f.widthM} range={ROAD_WIDTH_LIMIT} onChange={(v) => onOverride(e.index, { widthM: v, widthConfirmed: true })} />
                     <label className="check">
                       <input type="checkbox" checked={f.widthConfirmed} onChange={(ev) => onOverride(e.index, { widthConfirmed: ev.target.checked })} />
                       {INPUTS.widthConfirmed}

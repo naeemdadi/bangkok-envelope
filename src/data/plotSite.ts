@@ -1,7 +1,8 @@
 import { localFrame } from '../geo/frame'
 import type { LocalFrame } from '../geo/frame'
 import {
-  bbox, distanceToSegment, dot, edges, intersection, multiArea, pointInRing, segmentBand, signedArea,
+  bbox, dedupeRing, distanceToSegment, dot, edges, intersection, multiArea, pointInRing, polygonArea, segmentBand, selfIntersects,
+  signedArea,
 } from '../geo/polygon'
 import type { LngLat, Ring, Vec } from '../geo/types'
 import { ZONE_CODE, ZONE_EDGE_WARNING_M } from '../rules/constants'
@@ -15,6 +16,12 @@ const WIDTH_BY_CLASS_M: Record<string, number> = {
   service: 6, track: 4, unknown: 6,
 }
 const NOT_FRONTAGE = new Set(['motorway', 'pedestrian', 'footway', 'steps', 'path', 'cycleway'])
+// Driveways and tracks are usually private, so they're never ticked as frontage on their own
+const NOT_AUTO_FRONTAGE = new Set(['service', 'track'])
+const IN_ZONE_SHARE = 0.98
+const ROAD_THROUGH_DEPTH_M = 3
+const ROAD_THROUGH_MIN_M = 25
+const ROAD_SAMPLE_M = 2
 const PARALLEL_COS = Math.cos((30 * Math.PI) / 180)
 const ROAD_MATCH_SLACK_M = 10
 const SEARCH_MARGIN_DEG = 0.003
@@ -50,6 +57,11 @@ export interface PlotAnalysis {
   area: number | null
   edges: EdgeInfo[]
   input: SiteInput
+  /** Share of the plot area inside ย.10 polygons. */
+  zoneShare: number
+  /** A mapped public road runs through the plot interior. */
+  roadThrough: boolean
+  problem?: 'tooFewCorners' | 'selfIntersecting'
 }
 
 type Box = [number, number, number, number]
@@ -94,8 +106,9 @@ export function analysePlot(
     plotLngLat.reduce((s, p) => s + p[1], 0) / plotLngLat.length,
   ]
   const frame = localFrame(centre)
-  let plot = plotLngLat
-  let ring: Ring = plot.map(frame.toLocal)
+  let ring: Ring = dedupeRing(plotLngLat.map(frame.toLocal))
+  let plot = ring.map(frame.toLngLat)
+  const problem = ring.length < 3 ? 'tooFewCorners' : selfIntersects(ring) ? 'selfIntersecting' : Math.abs(signedArea(ring)) < 1 ? 'tooFewCorners' : undefined
   if (signedArea(ring) < 0) {
     plot = [...plot].reverse()
     ring = [...ring].reverse()
@@ -103,13 +116,16 @@ export function analysePlot(
   const plotBox = bbox(plot) as Box
   const es = edges(ring)
 
-  // Zone at the plot centre, and whether any corner is in another zone or within 5 m of an edge
+  // Zone at the plot centre, the share of the plot in ย.10, and whether a corner is in another zone or near an edge
   let zone: string | null = null
   let area: number | null = null
   let nearEdge = false
+  let inY10 = 0
+  const plotArea = Math.max(polygonArea([ring]), 1e-9)
   for (const f of data.zones.features) {
     if (!overlaps(geoBox(f), plotBox)) continue
     for (const r of localRings(f, frame)) {
+      if (!problem && f.properties.zone === ZONE_CODE) inY10 += multiArea(intersection([[ring]], [[r]]))
       const inside = ring.map((p) => pointInRing(p, r))
       if (pointInRing([0, 0], r)) {
         zone = f.properties.zone
@@ -130,6 +146,7 @@ export function analysePlot(
     for (const f of roads) {
       const width = WIDTH_BY_CLASS_M[f.properties.class] ?? WIDTH_BY_CLASS_M.unknown
       const d = matchRoad(e, linesOf(f.geometry).map((l) => l.map(frame.toLocal)), width)
+      if (NOT_AUTO_FRONTAGE.has(f.properties.class)) continue
       if (d !== null && d - width / 2 < bestDist) {
         bestDist = d - width / 2
         road = { name: f.properties.name, roadClass: f.properties.class, widthM: width, source: 'class' }
@@ -159,6 +176,23 @@ export function analysePlot(
     }]
   })
 
+  // Length of public road running well inside the plot; a soi tip poking in a few metres doesn't count
+  const boundary = [...ring, ring[0]]
+  const deepInside = (p: Vec) => pointInRing(p, ring) && distanceToLines(p, [boundary]) > ROAD_THROUGH_DEPTH_M
+  const roadThrough = roads.some((f) => !NOT_AUTO_FRONTAGE.has(f.properties.class) && linesOf(f.geometry).some((l) => {
+    const pts = l.map(frame.toLocal)
+    let inside = 0
+    for (let i = 1; i < pts.length; i++) {
+      const len = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+      const n = Math.max(1, Math.ceil(len / ROAD_SAMPLE_M))
+      for (let k = 0; k < n; k++) {
+        const t = (k + 0.5) / n
+        if (deepInside([pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t])) inside += len / n
+      }
+    }
+    return inside >= ROAD_THROUGH_MIN_M
+  }))
+
   // Planned road reserves: each planned centreline segment widened to half its right-of-way, where it touches the plot
   const plannedReserves: Ring[] = planned.flatMap((f) =>
     linesOf(f.geometry).flatMap((l) => l.slice(1).map((q, i) => segmentBand(frame.toLocal(l[i]), frame.toLocal(q), f.properties.widthM / 2))),
@@ -176,10 +210,11 @@ export function analysePlot(
     }
   }
 
+  const zoneShare = Math.min(1, inY10 / plotArea)
   return {
-    frame, plot, zone, area, edges: edgeInfo,
+    frame, plot, zone, area, edges: edgeInfo, zoneShare, roadThrough, problem,
     input: {
-      plot: ring, inZone: zone === ZONE_CODE, nearZoneEdge: nearEdge, frontages, type, details,
+      plot: ring, inZone: !problem && zoneShare >= IN_ZONE_SHARE, nearZoneEdge: nearEdge, frontages, type, details,
       station: nearestStation(ring, data, frame, plotBox), heightCaps, materialsNote, plannedReserves,
     },
   }

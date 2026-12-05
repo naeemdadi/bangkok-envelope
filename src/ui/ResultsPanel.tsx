@@ -2,12 +2,15 @@ import type { View } from '../app/urlState'
 import { CHECK_LABEL, DESIGN_NAMES, NOTE, RESULTS, STATUS_LABEL, UNITS } from '../constants/copy'
 import type { PlotAnalysis } from '../data/plotSite'
 import type { DesignContext } from '../designs/generate'
-import { MAX_FAR, MIN_OSR } from '../rules/constants'
+import { edgeSetbacks } from '../envelope/envelope'
+import { signedArea } from '../geo/polygon'
+import { MAX_FAR, MIN_OSR, MR33_BOUNDARY_M } from '../rules/constants'
 import type { BuildingType, Check, Design } from '../rules/types'
 
 interface Props {
   analysis: PlotAnalysis | null
   result: { ctx: DesignContext | null; designs: Design[] } | null
+  failed: boolean
   view: View
   type: BuildingType
   onView: (v: View) => void
@@ -27,10 +30,17 @@ function Row({ label, value }: { label: string; value: string }) {
 function RulesSummary({ ctx, analysis }: { ctx: DesignContext; analysis: PlotAnalysis }) {
   const { input } = ctx
   const plotArea = ctx.plotArea
+  // Nested caps: only the lowest one binds
+  const cap = input.heightCaps.reduce<(typeof input.heightCaps)[number] | null>((low, c) => (!low || c.maxHeightM < low.maxHeightM ? c : low), null)
   const overlays = [
-    ...input.heightCaps.map((c) => RESULTS.overlayCap(c.maxHeightM, c.partial)),
+    ...(cap ? [RESULTS.overlayCap(cap.maxHeightM, cap.partial)] : []),
     ...input.frontages.filter((f) => f.band).map((f) => RESULTS.overlayBand(f.edge, f.band!.maxHeightM)),
   ]
+  const roadEdges = new Set(input.frontages.map((f) => f.edge))
+  const low = edgeSetbacks(input, false)
+  const lowRoads = low.flatMap((m, i) => (roadEdges.has(i) ? [RESULTS.setbackEdge(i, m)] : []))
+  const lowOther = low.filter((_, i) => !roadEdges.has(i))
+  const setbacksLow = [...lowRoads, ...(lowOther.length ? [RESULTS.setbackOthers(Math.max(...lowOther))] : [])].join(' · ')
   return (
     <section aria-label={RESULTS.rulesHeading}>
       <h2>{RESULTS.rulesHeading}</h2>
@@ -38,6 +48,7 @@ function RulesSummary({ ctx, analysis }: { ctx: DesignContext; analysis: PlotAna
         <Row label={RESULTS.plotArea} value={UNITS.m2(plotArea)} />
         <Row label={RESULTS.maxFloorArea} value={UNITS.m2(plotArea * MAX_FAR)} />
         <Row label={RESULTS.openSpace} value={RESULTS.openSpaceValue(plotArea * MAX_FAR * MIN_OSR)} />
+        <Row label={RESULTS.setbacks} value={`${RESULTS.setbacksLow(setbacksLow)}. ${RESULTS.setbacksHigh(MR33_BOUNDARY_M)}`} />
         <Row label={RESULTS.heightControl} value={`${RESULTS.heightControlValue}${ctx.control.note ? `. ${NOTE[ctx.control.note]}` : ''}`} />
         <Row label={RESULTS.useLimit} value={RESULTS.useLimitValue(ctx.limit.maxGfaM2, ctx.limit.viaRoadM)} />
         <Row
@@ -54,7 +65,8 @@ function RulesSummary({ ctx, analysis }: { ctx: DesignContext; analysis: PlotAna
 function DesignCard({ design, plotArea, type, selected, onSelect }: {
   design: Design; plotArea: number; type: BuildingType; selected: boolean; onSelect: () => void
 }) {
-  const name = DESIGN_NAMES[design.id]
+  const name = DESIGN_NAMES[design.kind]
+  const aboveGround = design.masses.reduce((sum, m) => sum + Math.abs(signedArea(m.ring)) * m.floors, 0)
   const count = (s: Check['status']) => design.checks.filter((c) => c.status === s).length
   const graded = design.checks.filter((c) => c.status !== 'info').length
   const fails = count('fail')
@@ -71,6 +83,7 @@ function DesignCard({ design, plotArea, type, selected, onSelect }: {
         <>
           <dl className="metrics">
             <Row label={RESULTS.metrics.floorArea} value={UNITS.m2(design.gfaM2)} />
+            <Row label={RESULTS.metrics.split} value={RESULTS.metrics.splitValue(aboveGround, design.gfaM2 - aboveGround, design.basementLevels)} />
             <Row label={RESULTS.metrics.far} value={UNITS.ratio(design.gfaM2 / plotArea)} />
             <Row label={RESULTS.metrics.height} value={UNITS.m(design.heightM)} />
             <Row label={RESULTS.metrics.floors} value={String(design.floors)} />
@@ -116,17 +129,22 @@ function Checklist({ design }: { design: Design }) {
   )
 }
 
-export function ResultsPanel({ analysis, result, view, type, onView }: Props) {
+export function ResultsPanel({ analysis, result, failed, view, type, onView }: Props) {
   let body
-  if (!analysis) {
+  if (failed) {
+    body = <p className="notice">{RESULTS.analysisError}</p>
+  } else if (!analysis) {
     body = (
       <div className="empty">
         <h2>{RESULTS.emptyTitle}</h2>
         <p>{RESULTS.emptyBody}</p>
       </div>
     )
+  } else if (analysis.problem) {
+    body = <p className="notice">{RESULTS[analysis.problem]}</p>
   } else if (!analysis.input.inZone) {
-    body = <p className="notice">{RESULTS.outsideZone(analysis.zone)}</p>
+    const partly = analysis.zoneShare > 0.02
+    body = <p className="notice">{partly ? RESULTS.straddlesZone(analysis.zoneShare) : RESULTS.outsideZone(analysis.zone)}</p>
   } else if (!result?.ctx) {
     body = <p className="notice">{RESULTS.noFrontage}</p>
   } else {
@@ -134,7 +152,9 @@ export function ResultsPanel({ analysis, result, view, type, onView }: Props) {
     const selected = view === 'envelope' ? null : result.designs.find((d) => d.id === view)
     body = (
       <>
+        {analysis.roadThrough && <p className="notice">{RESULTS.roadThrough}</p>}
         <RulesSummary ctx={result.ctx} analysis={analysis} />
+        {!result.ctx.highRise.ok && <p className="notice info">{RESULTS.lowRiseOnly[result.ctx.highRise.why]}</p>}
         <section aria-label={RESULTS.designsHeading}>
           <div className="section-head">
             <h2>{RESULTS.designsHeading}</h2>

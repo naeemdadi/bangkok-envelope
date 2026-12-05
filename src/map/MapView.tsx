@@ -1,4 +1,4 @@
-import { Map as MapLibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl'
+import { LngLatBounds, Map as MapLibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import type { ExpressionSpecification, GeoJSONSource } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -10,7 +10,7 @@ import { loadBuildings } from '../data/siteData'
 import type { AreaInfo, SiteData } from '../data/siteData'
 import { pointInRing } from '../geo/polygon'
 import type { LngLat, Vec } from '../geo/types'
-import { COLORS } from './colors'
+import { COLORS, ENVELOPE_COLORS } from './colors'
 import { EnvelopeLayer } from './envelopeLayer'
 import type { EnvelopeVolume } from './envelopeLayer'
 
@@ -41,27 +41,38 @@ interface Props {
   clearToken: number
   edges: PlotEdgeView | null
   masses: MassView[]
-  envelope: { origin: LngLat; volumes: EnvelopeVolume[]; opacity: number } | null
+  envelope: { origin: LngLat; volumes: EnvelopeVolume[] } | null
+  envelopeOpacity: number
   onPlot: (plot: LngLat[] | null) => void
+  onDrawing: (drawing: boolean) => void
 }
+
+const AREA_ZOOM = 16.4
+const FIT_PADDING = 80
 
 const closed = (ring: LngLat[]) => [...ring, ring[0]]
 
-export function MapView({ data, area, plot, drawToken, clearToken, edges, masses, envelope, onPlot }: Props) {
+function plotBounds(plot: LngLat[]) {
+  return plot.reduce((b, p) => b.extend(p), new LngLatBounds(plot[0], plot[0]))
+}
+
+export function MapView({ data, area, plot, drawToken, clearToken, edges, masses, envelope, envelopeOpacity, onPlot, onDrawing }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const drawRef = useRef<TerraDraw | null>(null)
   const layerRef = useRef<EnvelopeLayer | null>(null)
   const onPlotRef = useRef(onPlot)
+  const onDrawingRef = useRef(onDrawing)
   const [ready, setReady] = useState(false)
   const [buildingCount, setBuildingCount] = useState(0)
   useEffect(() => {
     onPlotRef.current = onPlot
-  }, [onPlot])
+    onDrawingRef.current = onDrawing
+  }, [onPlot, onDrawing])
 
   useEffect(() => {
     const map = new MapLibreMap({
-      container: container.current!, style: STYLE_URL, center: area.centroid, zoom: 16.4, pitch: 55, bearing: -20,
+      container: container.current!, style: STYLE_URL, center: area.centroid, zoom: AREA_ZOOM, pitch: 55, bearing: -20,
       maxPitch: 80, attributionControl: { customAttribution: MAP.attribution },
     })
     mapRef.current = map
@@ -75,9 +86,11 @@ export function MapView({ data, area, plot, drawToken, clearToken, edges, masses
       const draw = new TerraDraw({
         adapter: new TerraDrawMapLibreGLAdapter({ map }),
         modes: [
-          new TerraDrawPolygonMode(),
+          new TerraDrawPolygonMode({ styles: { outlineColor: '#1f2937', outlineWidth: 1.5, outlineOpacity: 0.6, fillOpacity: 0.06 } }),
           new TerraDrawSelectMode({
             flags: { polygon: { feature: { draggable: false, coordinates: { draggable: true, midpoints: true, deletable: true } } } },
+            // Faint outline so our own edge layer (road edges in amber) reads through it
+            styles: { selectedPolygonOutlineColor: '#1f2937', selectedPolygonOutlineWidth: 1, selectedPolygonOutlineOpacity: 0.4, selectedPolygonFillOpacity: 0.05 },
           }),
         ],
       })
@@ -90,10 +103,23 @@ export function MapView({ data, area, plot, drawToken, clearToken, edges, masses
       }
       draw.on('finish', (id, ctx) => {
         if (ctx.mode !== 'polygon') return
+        // The previous plot stays on screen while drawing and is replaced only once the new one closes
+        const old = draw.getSnapshot().filter((f) => f.id !== id).map((f) => f.id!)
+        if (old.length) draw.removeFeatures(old)
         draw.setMode('select')
         draw.selectFeature(id)
+        onDrawingRef.current(false)
         emit()
       })
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape' || draw.getMode() !== 'polygon') return
+        draw.setMode('select')
+        const kept = draw.getSnapshot().find((f) => f.geometry.type === 'Polygon')
+        if (kept) draw.selectFeature(kept.id!)
+        onDrawingRef.current(false)
+      }
+      window.addEventListener('keydown', onKey)
+      map.once('remove', () => window.removeEventListener('keydown', onKey))
       draw.on('change', () => {
         if (draw.getMode() !== 'select' || frame) return
         frame = requestAnimationFrame(() => {
@@ -123,24 +149,29 @@ export function MapView({ data, area, plot, drawToken, clearToken, edges, masses
     draw.addFeatures([{ id, type: 'Feature', geometry: { type: 'Polygon', coordinates: [closed(plot)] }, properties: { mode: 'polygon' } }])
     draw.setMode('select')
     draw.selectFeature(id)
+    mapRef.current!.fitBounds(plotBounds(plot), { padding: FIT_PADDING, maxZoom: 18, pitch: 55, duration: 0 })
   }, [ready, plot])
 
   useEffect(() => {
     if (!ready || drawToken === 0) return
-    drawRef.current!.clear()
     drawRef.current!.setMode('polygon')
+    onDrawingRef.current(true)
   }, [ready, drawToken])
 
   useEffect(() => {
     if (!ready || clearToken === 0) return
     drawRef.current!.clear()
     drawRef.current!.setMode('select')
+    onDrawingRef.current(false)
     onPlotRef.current(null)
   }, [ready, clearToken])
 
+  // The first run keeps the view on a plot loaded from a link; later area changes fly to the area
+  const firstArea = useRef(true)
   useEffect(() => {
     if (!ready) return
-    mapRef.current!.flyTo({ center: area.centroid, zoom: 16.4, essential: true })
+    if (!(firstArea.current && plot)) mapRef.current!.flyTo({ center: area.centroid, zoom: AREA_ZOOM, essential: true })
+    firstArea.current = false
     let cancelled = false
     loadBuildings(area.area).then((c) => {
       if (cancelled) return
@@ -150,6 +181,8 @@ export function MapView({ data, area, plot, drawToken, clearToken, edges, masses
     return () => {
       cancelled = true
     }
+    // Only an area change should move the camera, not plot edits
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, area])
 
   // Hide existing buildings standing on the plot; the design replaces them
@@ -210,10 +243,40 @@ export function MapView({ data, area, plot, drawToken, clearToken, edges, masses
 
   useEffect(() => {
     if (!ready) return
-    layerRef.current!.setVolumes(envelope?.origin ?? null, envelope?.volumes ?? [], envelope?.opacity ?? 0)
+    layerRef.current!.setVolumes(envelope?.origin ?? null, envelope?.volumes ?? [])
   }, [ready, envelope])
 
-  return <div ref={container} className="map" data-testid="map" />
+  useEffect(() => {
+    if (ready) layerRef.current!.setOpacity(envelopeOpacity)
+  }, [ready, envelopeOpacity])
+
+  return (
+    <>
+      <div ref={container} className="map" data-testid="map" />
+      <Legend />
+    </>
+  )
+}
+
+function Legend() {
+  const items = [
+    { color: ENVELOPE_COLORS.high, label: MAP.legendHigh, kind: 'fill' },
+    { color: ENVELOPE_COLORS.low, label: MAP.legendLow, kind: 'fill' },
+    { color: COLORS.frontage, label: MAP.legendFrontage, kind: 'line' },
+    { color: COLORS.edge, label: MAP.legendEdge, kind: 'line' },
+    { color: COLORS.tower, label: MAP.legendDesign, kind: 'fill' },
+    { color: COLORS.context, label: MAP.legendContext, kind: 'fill' },
+  ]
+  return (
+    <div className="legend" role="group" aria-label={MAP.legendTitle}>
+      {items.map((i) => (
+        <span key={i.label} className="legend-item">
+          <span className={`swatch swatch-${i.kind}`} style={{ background: i.color }} />
+          {i.label}
+        </span>
+      ))}
+    </div>
+  )
 }
 
 function addStaticLayers(map: MapLibreMap, data: SiteData) {

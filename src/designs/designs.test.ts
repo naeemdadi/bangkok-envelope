@@ -35,13 +35,27 @@ test('a 40 x 60 m condo plot on a 20 m road matches the hand-worked envelope and
   expect(check(a, 'mr33Access')?.status).toBe('pass')
 })
 
-test('on an 8 m soi the high-rise designs fail MR 33 access and the low-rise one still passes', () => {
+test('on an 8 m soi no high-rise is allowed, so all three designs are distinct low-rise schemes that pass', () => {
   const input = siteInput({ frontages: [road(0, 8)] })
   const [a, b, c] = generateDesigns(input).designs
-  expect(failures(a)).toContain('mr33Access')
-  expect(failures(b)).toContain('mr33Access')
-  expect(failures(c)).toEqual([])
+  expect([a.kind, b.kind, c.kind]).toEqual(['lowBar', 'lowBlock', 'belowHighRise'])
+  for (const d of [a, b, c]) {
+    expect(d.masses.length).toBeGreaterThan(0)
+    expect(failures(d)).toEqual([])
+    expect(d.mr33).toBe(false)
+    expect(d.heightM).toBeLessThan(23)
+    expect(d.floors).toBeGreaterThanOrEqual(3)
+  }
   expect(edgeSetbacks(input, false)[0]).toBe(2)
+})
+
+test('a deep 30 x 300 m plot keeps its low-rise footprint and its tower stays within 10:1 slenderness', () => {
+  const input = siteInput({ plot: rectPlot(30, 300), frontages: [road(0, 30)] })
+  expect(multiArea(buildableFootprint(input, false))).toBeCloseTo((30 - 6) * (300 - 2 - 3), -1)
+  const [, b, c] = generateDesigns(input).designs
+  expect(c.masses.length).toBeGreaterThan(0)
+  const plate = Math.sqrt(Math.abs(b.coverageM2))
+  expect(b.heightM).toBeLessThanOrEqual(10 * plate + 1e-6)
 })
 
 test('a hotel far from a station on a narrow soi is capped at 80 rooms, and a station lifts the cap', () => {

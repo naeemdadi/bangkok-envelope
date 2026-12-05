@@ -6,7 +6,8 @@ import type { FrameRect, RectWish, RoadFrame } from '../geo/rectangles'
 import type { MultiPolygon } from '../geo/types'
 import {
   EXTRA_LARGE_M2, FLOOR_OPEN_OTHER, FLOOR_OPEN_RESIDENTIAL, GROUND_FLOOR_M, HIGH_RISE_M, HOTEL_FLOOR_OPEN,
-  MAX_BASEMENT_LEVELS, MAX_FAR, MAX_PODIUM_FLOORS, MIN_OSR, MR33_FRONTAGE_M, MR33_LARGE_THRESHOLD_M2, MR33_ROAD_LARGE_M, PARKING_FLOOR_M, PARKING_M2_PER_SPACE,
+  MAX_BASEMENT_LEVELS, MAX_FAR, MAX_PODIUM_FLOORS, MIN_OSR, MR33_FRONTAGE_M, MR33_LARGE_THRESHOLD_M2, MR33_ROAD_LARGE_M, MR33_ROAD_M,
+  PARKING_FLOOR_M, PARKING_M2_PER_SPACE,
   PLANTED_SHARE_OF_OPEN, PLOT_OPEN_OTHER, PLOT_OPEN_RESIDENTIAL,
 } from '../rules/constants'
 import { FLOOR_HEIGHT_M, RESIDENTIAL, parkingRequired, unitCount, limitForUse } from '../rules/program'
@@ -25,7 +26,12 @@ const LOW_RISE_MAX_ASPECT = 4
 const LOW_RISE_MIN_DEPTH_M = 8
 const UNDER_LIMIT_M = 0.01
 const AREA_EPS = 1e-6
-const LOW_RISE_WIDTH_FACTORS = [1, 0.85, 0.7, 0.55, 0.4]
+const LOW_RISE_WIDTH_FACTORS = [1, 0.85, 0.7, 0.55, 0.4, 0.3, 0.2, 0.15]
+const LOW_RISE_MIN_FLOORS = 3
+const LOW_BAR = { minDepth: 12, maxDepth: 18, maxWidth: 80, maxAspect: 6 }
+const LOW_BLOCK = { minSide: 15, maxSide: 40, maxAspect: 1.5, plateM2: 1600 }
+// Tallest a mass may be per metre of its narrower side
+const MAX_SLENDERNESS = 10
 
 export interface DesignContext {
   input: SiteInput
@@ -35,6 +41,16 @@ export interface DesignContext {
   highFoot: MultiPolygon
   lowFoot: MultiPolygon
   limit: UseLimit
+  /** Whether a high-rise can stand here at all; when not, A and B become low-rise schemes. */
+  highRise: { ok: true } | { ok: false; why: 'road' | 'cap' }
+}
+
+/** MR 33 cl. 2 needs a 10 m road with 12 m of frontage, and no overlay may cap height below 23 m. */
+function highRiseAllowed(input: SiteInput): DesignContext['highRise'] {
+  const es = edges(input.plot)
+  if (input.heightCaps.some((c) => c.maxHeightM < HIGH_RISE_M)) return { ok: false, why: 'cap' }
+  if (!input.frontages.some((f) => f.widthM >= MR33_ROAD_M && es[f.edge].length >= MR33_FRONTAGE_M)) return { ok: false, why: 'road' }
+  return { ok: true }
 }
 
 export function designContext(input: SiteInput): DesignContext | null {
@@ -49,8 +65,11 @@ export function designContext(input: SiteInput): DesignContext | null {
     highFoot: buildableFootprint(input, true),
     lowFoot: buildableFootprint(input, false),
     limit: limitForUse(input),
+    highRise: highRiseAllowed(input),
   }
 }
+
+const slenderCap = (r: FrameRect) => MAX_SLENDERNESS * Math.min(r.u1 - r.u0, r.v1 - r.v0)
 
 /** Ground coverage that leaves the open space every rule asks for at the given floor area. */
 function coverageCap(ctx: DesignContext, totalAreaM2: number): number {
@@ -179,9 +198,11 @@ function sizeStack(ctx: DesignContext, stack: Stack): Sized | null {
   return null
 }
 
-function finish(ctx: DesignContext, id: Design['id'], mr33: boolean, s: Stack, sized: Sized | null): Design {
+function finish(ctx: DesignContext, id: Design['id'], kind: Design['kind'], s: Stack, sized: Sized | null): Design {
+  // MR 33 binds only what ends up high-rise (23 m+) or extra-large (10,000 m²+)
+  const mr33 = !!sized && (sized.top >= HIGH_RISE_M || sized.total >= EXTRA_LARGE_M2)
   const empty: Design = {
-    id, masses: [], reason: s.base === NO_RECT ? 'noBuildable' : 'tooSmall', gfaM2: 0, usableM2: 0, netM2: 0, units: 0, heightM: 0, floors: 0, coverageM2: 0,
+    id, kind, masses: [], reason: s.base === NO_RECT ? 'noBuildable' : 'tooSmall', gfaM2: 0, usableM2: 0, netM2: 0, units: 0, heightM: 0, floors: 0, coverageM2: 0,
     openM2: ctx.plotArea, plantedM2: ctx.plotArea, basementLevels: 0, parkingRequired: 0, parkingProvided: 0,
     mr33, capped: false, checks: [],
   }
@@ -191,7 +212,7 @@ function finish(ctx: DesignContext, id: Design['id'], mr33: boolean, s: Stack, s
   const basementOutside = Math.max(0, sized.basementPlate - coverage)
   const net = sized.usable * input.details.netToGross
   const design: Design = {
-    id, masses: sized.masses, gfaM2: sized.total, usableM2: sized.usable, netM2: net, units: unitCount(input.type, net, input.details),
+    id, kind, masses: sized.masses, gfaM2: sized.total, usableM2: sized.usable, netM2: net, units: unitCount(input.type, net, input.details),
     heightM: sized.top, floors: sized.floors, coverageM2: coverage, openM2: plotArea - coverage,
     plantedM2: Math.max(0, plotArea - coverage - basementOutside), basementLevels: sized.levels,
     parkingRequired: sized.required, parkingProvided: sized.provided, mr33, capped: sized.capped, checks: [],
@@ -207,18 +228,18 @@ export function podiumAndSlab(ctx: DesignContext): Design {
     minDepth: PODIUM_MIN_DEPTH_M, maxDepth: Infinity, maxWidth: Infinity,
     maxArea: coverageCap(ctx, totalGuess), maxAspect: PODIUM_MAX_ASPECT, far: false,
   }, area)
-  if (!podium) return finish(ctx, 'A', true, emptyStack(), null)
+  if (!podium) return finish(ctx, 'A', 'podiumSlab', emptyStack(), null)
   const depth = Math.min(SLAB_DEPTH_M.max, podium.v1 - podium.v0)
   const width = Math.min(SLAB_MAX_LENGTH_M, podium.u1 - podium.u0)
   const mid = (podium.u0 + podium.u1) / 2
   const tower = depth >= SLAB_DEPTH_M.min ? { u0: mid - width / 2, u1: mid + width / 2, v0: podium.v1 - depth, v1: podium.v1 } : undefined
   const s: Stack = {
     base: podium, tower, podium: true, maxBasements: MAX_BASEMENT_LEVELS, basementM2: basementArea(ctx, ctx.highFoot),
-    maxTopM: heightLimitOver(ctx.input, ctx.control, rectRing(ctx.frame, tower ?? podium)),
+    maxTopM: Math.min(heightLimitOver(ctx.input, ctx.control, rectRing(ctx.frame, tower ?? podium)), slenderCap(tower ?? podium)),
     podiumMaxTopM: heightLimitOver(ctx.input, ctx.control, rectRing(ctx.frame, podium)),
     maxTotalM2: mr33TotalCap(ctx),
   }
-  return finish(ctx, 'A', true, s, sizeStack(ctx, s))
+  return finish(ctx, 'A', 'podiumSlab', s, sizeStack(ctx, s))
 }
 
 /** B: compact point tower with no podium, pushed as far from the controlling road as it fits. */
@@ -228,35 +249,58 @@ export function pointTower(ctx: DesignContext): Design {
     minDepth: POINT_TOWER.minSide, maxDepth: POINT_TOWER.maxSide, maxWidth: POINT_TOWER.maxSide,
     maxArea: Math.min(plate, coverageCap(ctx, MAX_FAR * ctx.plotArea)), maxAspect: POINT_TOWER.maxAspect, far: true,
   }, (r) => Math.min(area(r), plate) + r.v1 / 1000)
-  if (!tower) return finish(ctx, 'B', true, emptyStack(), null)
+  if (!tower) return finish(ctx, 'B', 'pointTower', emptyStack(), null)
   const s: Stack = {
     base: tower, podium: false, maxBasements: POINT_TOWER.maxBasements, basementM2: basementArea(ctx, ctx.highFoot),
-    maxTopM: heightLimitOver(ctx.input, ctx.control, rectRing(ctx.frame, tower)), podiumMaxTopM: 0, maxTotalM2: mr33TotalCap(ctx),
+    maxTopM: Math.min(heightLimitOver(ctx.input, ctx.control, rectRing(ctx.frame, tower)), slenderCap(tower)),
+    podiumMaxTopM: 0, maxTotalM2: mr33TotalCap(ctx),
   }
-  return finish(ctx, 'B', true, s, sizeStack(ctx, s))
+  return finish(ctx, 'B', 'pointTower', s, sizeStack(ctx, s))
 }
 
-/** C: stays under 23 m and under 10,000 m², so MR 33 doesn't apply and the smaller setbacks do. */
-export function belowHighRise(ctx: DesignContext): Design {
-  const block = bestRect(ctx.lowFoot, ctx.frame, {
-    minDepth: LOW_RISE_MIN_DEPTH_M, maxDepth: Infinity, maxWidth: Infinity,
-    maxArea: coverageCap(ctx, Math.min(EXTRA_LARGE_M2, MAX_FAR * ctx.plotArea)), maxAspect: LOW_RISE_MAX_ASPECT, far: false,
-  }, area)
-  if (!block) return finish(ctx, 'C', false, emptyStack(), null)
-  // A smaller footprint can go higher before hitting 10,000 m², so try a few widths and keep the biggest
+/** A low-rise mass (under 23 m and 10,000 m², so MR 33 doesn't apply), trying narrower versions of the best rectangle. */
+function lowRise(ctx: DesignContext, id: Design['id'], kind: Design['kind'], wish: RectWish, score: (r: FrameRect) => number): Design {
+  const block = bestRect(ctx.lowFoot, ctx.frame, wish, score)
+  if (!block) return finish(ctx, id, kind, emptyStack(), null)
+  // A smaller footprint can go higher before hitting 10,000 m²; prefer 3+ storeys over a sprawling slab
   let best: { s: Stack; sized: Sized } | null = null
+  const better = (a: Sized, b: Sized) => {
+    const tall = (x: Sized) => x.floors >= LOW_RISE_MIN_FLOORS
+    return tall(a) !== tall(b) ? tall(a) : a.usable > b.usable
+  }
   for (const factor of LOW_RISE_WIDTH_FACTORS) {
     const base = narrowed(block, factor)
+    if (base.u1 - base.u0 < LOW_RISE_MIN_DEPTH_M) break
     const s: Stack = {
       base, podium: false, maxBasements: MAX_BASEMENT_LEVELS, basementM2: basementArea(ctx, ctx.lowFoot),
       maxTopM: Math.min(HIGH_RISE_M - UNDER_LIMIT_M, heightLimitOver(ctx.input, ctx.control, rectRing(ctx.frame, base))),
       podiumMaxTopM: 0, maxTotalM2: EXTRA_LARGE_M2 - UNDER_LIMIT_M,
     }
     const sized = sizeStack(ctx, s)
-    if (sized && (!best || sized.usable > best.sized.usable)) best = { s, sized }
+    if (sized && (!best || better(sized, best.sized))) best = { s, sized }
   }
-  return best ? finish(ctx, 'C', false, best.s, best.sized) : finish(ctx, 'C', false, emptyStack(), null)
+  return best ? finish(ctx, id, kind, best.s, best.sized) : finish(ctx, id, kind, { ...emptyStack(), base: block }, null)
 }
+
+const lowCoverage = (ctx: DesignContext) => coverageCap(ctx, Math.min(EXTRA_LARGE_M2, MAX_FAR * ctx.plotArea))
+
+/** C: the biggest low-rise block. */
+export const belowHighRise = (ctx: DesignContext) => lowRise(ctx, 'C', 'belowHighRise', {
+  minDepth: LOW_RISE_MIN_DEPTH_M, maxDepth: Infinity, maxWidth: Infinity,
+  maxArea: lowCoverage(ctx), maxAspect: LOW_RISE_MAX_ASPECT, far: false,
+}, area)
+
+/** A when no high-rise is allowed: a bar along the road, deep enough for flats or rooms both sides of a corridor. */
+const lowBar = (ctx: DesignContext) => lowRise(ctx, 'A', 'lowBar', {
+  minDepth: LOW_BAR.minDepth, maxDepth: LOW_BAR.maxDepth, maxWidth: LOW_BAR.maxWidth,
+  maxArea: lowCoverage(ctx), maxAspect: LOW_BAR.maxAspect, far: false,
+}, (r) => r.u1 - r.u0)
+
+/** B when no high-rise is allowed: a compact block at the back of the plot, away from the road. */
+const lowBlock = (ctx: DesignContext) => lowRise(ctx, 'B', 'lowBlock', {
+  minDepth: LOW_BLOCK.minSide, maxDepth: LOW_BLOCK.maxSide, maxWidth: LOW_BLOCK.maxSide,
+  maxArea: Math.min(LOW_BLOCK.plateM2, lowCoverage(ctx)), maxAspect: LOW_BLOCK.maxAspect, far: true,
+}, (r) => Math.min(area(r), LOW_BLOCK.plateM2) + r.v1 / 1000)
 
 const NO_RECT: FrameRect = { u0: 0, u1: 0, v0: 0, v1: 0 }
 const emptyStack = (): Stack => ({
@@ -266,5 +310,8 @@ const emptyStack = (): Stack => ({
 export function generateDesigns(input: SiteInput): { ctx: DesignContext | null; designs: Design[] } {
   const ctx = designContext(input)
   if (!ctx) return { ctx, designs: [] }
-  return { ctx, designs: [podiumAndSlab(ctx), pointTower(ctx), belowHighRise(ctx)] }
+  const designs = ctx.highRise.ok
+    ? [podiumAndSlab(ctx), pointTower(ctx), belowHighRise(ctx)]
+    : [lowBar(ctx), lowBlock(ctx), belowHighRise(ctx)]
+  return { ctx, designs }
 }

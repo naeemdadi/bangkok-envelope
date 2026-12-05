@@ -6,6 +6,8 @@ export const APP = {
   loading: 'Loading site data…',
   loadError: 'Site data failed to load. Reload the page to try again.',
   sourcesLink: 'Rules and sources',
+  crashed: 'Something went wrong. Starting over clears the plot from the link.',
+  startOver: 'Start over',
 }
 
 export const INPUTS = {
@@ -14,6 +16,8 @@ export const INPUTS = {
   areaOption: (n: number, station: string | null, ha: number) => `Area ${n + 1}${station ? ` · near ${station}` : ''} · ${ha} ha`,
   drawPlot: 'Draw plot',
   redrawPlot: 'Redraw plot',
+  drawing: 'Drawing… Esc to cancel',
+  drawingHint: 'Click each corner, then click the first corner again to finish. Esc keeps your previous plot.',
   drawHint: 'Click the plot corners on the map, then click the first corner again to close it. Drag corners afterwards to adjust.',
   clearPlot: 'Clear',
   typeLabel: 'Building type',
@@ -28,6 +32,7 @@ export const INPUTS = {
   edgeLabel: (i: number, len: number) => `Edge ${i + 1} · ${len.toFixed(1)} m`,
   facesRoad: 'Faces a public road',
   roadWidth: 'Right-of-way (m)',
+  rangeError: (min: number, max: number) => `Enter a number from ${min} to ${max}`,
   widthConfirmed: 'Width confirmed',
   onwardConfirmed: 'Road keeps its width to the next road',
   onwardHint: 'Needed for BCP 36 and MR 33 cl. 2. We can’t see road widths beyond the plot.',
@@ -49,6 +54,20 @@ export const RESULTS = {
   emptyTitle: 'Draw a plot to start',
   emptyBody: 'Pick an ย.10 area, draw your plot on the map and tell us which edges face a road. The rules, envelope and three concept designs update as you go.',
   outsideZone: (zone: string | null) => `This plot is in ${zone ?? 'no mapped zone'}. The tool only covers ย.10.`,
+  straddlesZone: (share: number) => `Only ${Math.round(share * 100)}% of this plot is in ย.10. Each part of a plot follows its own zone's rules, so draw a plot that sits wholly in ย.10.`,
+  selfIntersecting: 'The plot outline crosses itself. Redraw it, or drag the corners so the edges don’t cross.',
+  tooFewCorners: 'The plot needs at least three separate corners.',
+  roadThrough: 'A mapped public road runs through this plot. Plots can’t include public roads, so check the outline.',
+  analysisError: 'Something went wrong working out this plot. Adjust a corner or redraw it.',
+  lowRiseOnly: {
+    road: 'No road here is 10 m wide with 12 m of frontage, so a high-rise (23 m+) or extra-large building (10,000 m²+) isn’t allowed (MR 33 cl. 2). All three designs are low-rise. If the road is wider than estimated, correct its width.',
+    cap: 'An overlay caps height below 23 m here, so all three designs are low-rise.',
+  },
+  setbacks: 'Setbacks',
+  setbacksLow: (parts: string) => `Low-rise: ${parts}`,
+  setbacksHigh: (m: number) => `High-rise or extra-large: at least ${m} m from every edge (MR 33 cl. 4)`,
+  setbackEdge: (edge: number, m: number) => `road edge ${edge + 1} ${m.toFixed(1)} m`,
+  setbackOthers: (m: number) => `other edges ${m.toFixed(1)} m`,
   noFrontage: 'Mark at least one edge as facing a public road to build the envelope.',
   rulesHeading: 'Rules for this plot',
   designsHeading: 'Concept designs',
@@ -68,7 +87,7 @@ export const RESULTS = {
   useLimit: 'Use limit',
   useLimitValue: (maxGfa: number, viaRoadM?: number) =>
     Number.isFinite(maxGfa)
-      ? `Up to ${Math.round(maxGfa).toLocaleString()} m² floor area`
+      ? `Up to ${Math.round(maxGfa).toLocaleString()} m² for the use itself (parking not counted)`
       : viaRoadM ? `No limit with a ${viaRoadM} m road (confirm it)` : 'No size limit',
   overlayCap: (m: number, partial: boolean) => `Height cap ${m} m${partial ? ' (plot partly inside)' : ''}`,
   overlayBand: (edge: number, m: number) => `15 m road band on edge ${edge + 1} (${m} m max)`,
@@ -79,6 +98,9 @@ export const RESULTS = {
   reason: { noBuildable: 'No buildable area left after setbacks.', noFrontage: 'No frontage road.', tooSmall: 'Nothing fits the rules on this plot.' } satisfies Record<NonNullable<Design['reason']>, string>,
   metrics: {
     floorArea: 'Floor area',
+    split: 'Above / below ground',
+    splitValue: (above: number, below: number, levels: number) =>
+      `${Math.round(above).toLocaleString()} + ${Math.round(below).toLocaleString()} m²${levels ? ` (${levels} basement${levels > 1 ? 's' : ''})` : ''}`,
     far: 'FAR',
     height: 'Height',
     floors: 'Floors',
@@ -93,10 +115,12 @@ export const RESULTS = {
   assumptions: 'Counts every floor (basements and parking too) for FAR. Parking is estimated at 30 m² a space.',
 }
 
-export const DESIGN_NAMES: Record<Design['id'], { title: string; blurb: string }> = {
-  A: { title: 'Podium + slab', blurb: 'Podium on the high-rise footprint, slab tower at the back' },
-  B: { title: 'Point tower', blurb: 'Compact tower set far from the road, all parking below ground' },
-  C: { title: 'Below high-rise', blurb: 'Under 23 m and 10,000 m², so MR 33 doesn’t apply' },
+export const DESIGN_NAMES: Record<Design['kind'], { title: string; blurb: string }> = {
+  podiumSlab: { title: 'Podium + slab', blurb: 'Podium on the high-rise footprint, slab tower at the back' },
+  pointTower: { title: 'Point tower', blurb: 'Compact tower set far from the road, all parking below ground' },
+  lowBar: { title: 'Low-rise bar', blurb: 'Bar along the road, under 23 m and 10,000 m²' },
+  lowBlock: { title: 'Low-rise block', blurb: 'Compact block at the back of the plot, under 23 m and 10,000 m²' },
+  belowHighRise: { title: 'Below high-rise', blurb: 'Biggest block under 23 m and 10,000 m², so MR 33 doesn’t apply' },
 }
 
 export const STATUS_LABEL: Record<CheckStatus, string> = {
@@ -169,7 +193,11 @@ export const UNITS = {
 }
 
 export const MAP = {
-  legendEnvelope: 'Envelope (what the rules allow)',
+  legendTitle: 'Legend',
+  legendHigh: 'Envelope for a high-rise (6 m setbacks, height plane)',
+  legendLow: 'Envelope below 23 m (smaller setbacks)',
+  legendFrontage: 'Plot edge on a public road',
+  legendEdge: 'Other plot edge',
   legendDesign: 'Selected design',
   legendContext: 'Existing buildings',
   heightSources: { o: 'OSM height', f: 'OSM floors × 3.2 m', g: 'Google Open Buildings 2.5D', a: 'GlobalBuildingAtlas', d: 'No data, 6 m assumed' },

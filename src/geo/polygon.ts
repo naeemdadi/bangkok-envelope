@@ -86,8 +86,13 @@ const toClip = (mp: MultiPolygon) => mp.map((poly) => poly.map(close))
 const fromClip = (mp: [number, number][][][]): MultiPolygon =>
   mp.map((poly) => poly.map(open)).filter((poly) => poly[0].length >= 3)
 
-export const difference = (a: MultiPolygon, ...b: MultiPolygon[]): MultiPolygon =>
-  b.length === 0 ? a : fromClip(clip.difference(toClip(a), ...b.map(toClip)))
+// polyclip mis-subtracts many overlapping clip shapes at once (deep plots came out empty), so merge them first
+export const difference = (a: MultiPolygon, ...b: MultiPolygon[]): MultiPolygon => {
+  const cuts = b.filter((m) => m.length > 0)
+  if (cuts.length === 0) return a
+  const [first, ...rest] = cuts.flatMap((m) => m.map((poly): MultiPolygon => [poly]))
+  return fromClip(clip.difference(toClip(a), clip.union(toClip(first), ...rest.map(toClip))))
+}
 export const intersection = (a: MultiPolygon, b: MultiPolygon): MultiPolygon =>
   fromClip(clip.intersection(toClip(a), toClip(b)))
 export const union = (a: MultiPolygon, ...b: MultiPolygon[]): MultiPolygon =>
@@ -121,4 +126,28 @@ export function bbox(points: Vec[]): [number, number, number, number] {
   const xs = points.map((p) => p[0])
   const ys = points.map((p) => p[1])
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+}
+
+/** Drop corners closer than `minGap` to the next one (zero-length edges break the offsets). */
+export function dedupeRing(ring: Ring, minGap = 0.5): Ring {
+  const out: Ring = []
+  for (const p of ring) if (!out.length || Math.hypot(p[0] - out[out.length - 1][0], p[1] - out[out.length - 1][1]) >= minGap) out.push(p)
+  while (out.length > 1 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) < minGap) out.pop()
+  return out
+}
+
+const turn = (o: Vec, a: Vec, b: Vec) => cross(sub(a, o), sub(b, o))
+const segmentsCross = (a: Vec, b: Vec, c: Vec, d: Vec) =>
+  turn(a, b, c) * turn(a, b, d) < 0 && turn(c, d, a) * turn(c, d, b) < 0
+
+/** True when two non-neighbouring edges of the ring cross. */
+export function selfIntersects(ring: Ring): boolean {
+  const n = ring.length
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue
+      if (segmentsCross(ring[i], ring[(i + 1) % n], ring[j], ring[(j + 1) % n])) return true
+    }
+  }
+  return false
 }

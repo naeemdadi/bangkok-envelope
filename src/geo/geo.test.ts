@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { buildableFootprint } from '../envelope/envelope'
 import { road, siteInput } from '../test/factories'
 import { localFrame } from './frame'
-import { multiArea, pointInMulti } from './polygon'
+import { dedupeRing, multiArea, pointInMulti, selfIntersects } from './polygon'
 import { fitWish, maximalRectangles, rectDepth, rectWidth } from './rectangles'
 import type { Ring } from './types'
 
@@ -46,4 +46,11 @@ test('fitting a rectangle to a wish respects depth, aspect ratio and area and ke
   expect(Math.max(rectWidth(r), rectDepth(r)) / Math.min(rectWidth(r), rectDepth(r))).toBeLessThanOrEqual(1.5)
   expect(r.v1).toBe(40)
   expect(fitWish({ u0: 0, u1: 50, v0: 0, v1: 10 }, { minDepth: 18, maxDepth: 45, maxWidth: 45, maxArea: 900, maxAspect: 1.5, far: true })).toBeNull()
+})
+
+test('plot outlines lose duplicate corners and a bow-tie is reported as crossing itself', () => {
+  const square: Ring = [[0, 0], [40, 0], [40, 0.2], [40, 40], [0, 40], [0, 0.1]]
+  expect(dedupeRing(square)).toEqual([[0, 0], [40, 0], [40, 40], [0, 40]])
+  expect(selfIntersects(dedupeRing(square))).toBe(false)
+  expect(selfIntersects([[0, 0], [40, 40], [40, 0], [0, 40]])).toBe(true)
 })

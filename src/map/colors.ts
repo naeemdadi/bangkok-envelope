@@ -2,7 +2,7 @@ export const COLORS = {
   y10: '#9c6b3e',
   otherZone: '#8a8f98',
   context: '#d9d6d0',
-  frontage: '#2563eb',
+  frontage: '#f59e0b',
   edge: '#1f2937',
   overlay: '#e07a1f',
   planned: '#d33a3a',

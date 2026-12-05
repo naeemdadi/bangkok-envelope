@@ -1,6 +1,7 @@
 import { MercatorCoordinate } from 'maplibre-gl'
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap } from 'maplibre-gl'
 import * as THREE from 'three'
+import { multiArea } from '../geo/polygon'
 import type { LngLat, MultiPolygon, Ring, Vec } from '../geo/types'
 
 export interface EnvelopeVolume {
@@ -9,27 +10,29 @@ export interface EnvelopeVolume {
   color: string
 }
 
-const MAX_EDGE_M = 4
+const MIN_EDGE_M = 4
+// Big plots get coarser triangles so the mesh stays around this size
+const TARGET_TRIANGLES = 40_000
 const midpoint = (a: Vec, b: Vec): Vec => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
 const dist = (a: Vec, b: Vec) => Math.hypot(a[0] - b[0], a[1] - b[1])
 
-/** Split a triangle until no edge is longer than MAX_EDGE_M, so a non-planar top follows the height function. */
-function subdivide(tri: [Vec, Vec, Vec], out: [Vec, Vec, Vec][]) {
+/** Split a triangle until no edge is longer than maxEdge, so a non-planar top follows the height function. */
+function subdivide(tri: [Vec, Vec, Vec], out: [Vec, Vec, Vec][], maxEdge: number) {
   const [a, b, c] = tri
   const lens = [dist(a, b), dist(b, c), dist(c, a)]
   const longest = lens.indexOf(Math.max(...lens))
-  if (lens[longest] <= MAX_EDGE_M) {
+  if (lens[longest] <= maxEdge) {
     out.push(tri)
     return
   }
   const [p, q, r] = longest === 0 ? [a, b, c] : longest === 1 ? [b, c, a] : [c, a, b]
   const m = midpoint(p, q)
-  subdivide([p, m, r], out)
-  subdivide([m, q, r], out)
+  subdivide([p, m, r], out, maxEdge)
+  subdivide([m, q, r], out, maxEdge)
 }
 
-function steps(a: Vec, b: Vec): Vec[] {
-  const n = Math.max(1, Math.ceil(dist(a, b) / MAX_EDGE_M))
+function steps(a: Vec, b: Vec, maxEdge: number): Vec[] {
+  const n = Math.max(1, Math.ceil(dist(a, b) / maxEdge))
   return Array.from({ length: n + 1 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n] as Vec)
 }
 
@@ -37,18 +40,20 @@ function steps(a: Vec, b: Vec): Vec[] {
 export function volumeGeometry(v: EnvelopeVolume): THREE.BufferGeometry {
   const pos: number[] = []
   const push = (p: Vec, z: number) => pos.push(p[0], p[1], z)
+  // Splitting the longest edge leaves triangles of roughly maxEdge²/8, so this gives about TARGET_TRIANGLES on top
+  const maxEdge = Math.max(MIN_EDGE_M, Math.sqrt((8 * multiArea(v.footprint)) / TARGET_TRIANGLES))
   for (const poly of v.footprint) {
     const contour = poly[0].map((p) => new THREE.Vector2(p[0], p[1]))
     const holes = poly.slice(1).map((h) => h.map((p) => new THREE.Vector2(p[0], p[1])))
     const all: Vec[] = poly.flat()
     for (const face of THREE.ShapeUtils.triangulateShape(contour, holes)) {
       const tris: [Vec, Vec, Vec][] = []
-      subdivide([all[face[0]], all[face[1]], all[face[2]]], tris)
+      subdivide([all[face[0]], all[face[1]], all[face[2]]], tris, maxEdge)
       for (const t of tris) for (const p of t) push(p, v.heightAt(p))
     }
     for (const ring of poly as Ring[]) {
       ring.forEach((a, i) => {
-        const pts = steps(a, ring[(i + 1) % ring.length])
+        const pts = steps(a, ring[(i + 1) % ring.length], maxEdge)
         for (let k = 0; k < pts.length - 1; k++) {
           const [p, q] = [pts[k], pts[k + 1]]
           const [hp, hq] = [v.heightAt(p), v.heightAt(q)]
@@ -100,16 +105,26 @@ export class EnvelopeLayer implements CustomLayerInterface {
     }
   }
 
-  setVolumes(origin: LngLat | null, volumes: EnvelopeVolume[], opacity: number) {
+  private opacity = 0
+
+  setVolumes(origin: LngLat | null, volumes: EnvelopeVolume[]) {
     this.clear()
     this.origin = origin
     for (const v of volumes) {
       const geometry = volumeGeometry(v)
       const color = new THREE.Color(v.color)
-      this.group.add(new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({
-        color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide,
-      })))
-      this.group.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 25), new THREE.LineBasicMaterial({ color, transparent: true, opacity: Math.min(1, opacity * 3) })))
+      this.group.add(new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide })))
+      this.group.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 25), new THREE.LineBasicMaterial({ color, transparent: true })))
+    }
+    this.setOpacity(this.opacity)
+  }
+
+  /** Fades the volumes without rebuilding them; edges stay three times stronger than faces. */
+  setOpacity(opacity: number) {
+    this.opacity = opacity
+    for (const child of this.group.children) {
+      const m = (child as THREE.Mesh).material as THREE.Material
+      m.opacity = child instanceof THREE.LineSegments ? Math.min(1, opacity * 3) : opacity
     }
     this.map?.triggerRepaint()
   }
