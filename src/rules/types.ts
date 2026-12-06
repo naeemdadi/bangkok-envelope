@@ -92,6 +92,9 @@ export interface Mass {
   use: 'podium' | 'tower' | 'block' | 'parking'
 }
 
+/** The rule or assumption that stopped a design from growing further. */
+export type LimitReason = 'heightPlane' | 'slenderness' | 'underHighRise' | 'underExtraLarge' | 'mr33Total' | 'far' | 'useLimit' | 'parking'
+
 export interface Design {
   id: 'A' | 'B' | 'C'
   /** Massing scheme; A and B switch to low-rise schemes where a high-rise can't stand. */
@@ -116,6 +119,7 @@ export interface Design {
   mr33: boolean
   /** Floor area was reduced to keep a use limit (BCP 17 or BMA 2548). */
   capped: boolean
+  limitedBy?: LimitReason
   checks: Check[]
 }
 

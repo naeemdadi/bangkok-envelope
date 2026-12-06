@@ -82,7 +82,7 @@ export default function App() {
       frontage: frontages.map((f) => f.edge),
       labels: analysis.edges.map((e) => {
         const f = frontages.find((fr) => fr.edge === e.index)
-        return MAP.edgeLabel(e.index + 1, e.road?.name ?? null, f ? f.widthM : null)
+        return MAP.edgeLabel(e.index + 1, f ? f.widthM : null)
       }),
     }
   }, [analysis])

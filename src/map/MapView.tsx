@@ -153,7 +153,8 @@ export function MapView({ data, area, plot, drawToken, clearToken, edges, masses
       addStaticLayers(map, data)
       const layer = new EnvelopeLayer()
       layerRef.current = layer
-      map.addLayer(layer)
+      // Under the plot edges and their labels, so the translucent volumes don't hide them
+      map.addLayer(layer, 'plot-edges-casing')
 
       const draw = new TerraDraw({
         adapter: new TerraDrawMapLibreGLAdapter({ map }),

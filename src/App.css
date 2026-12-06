@@ -135,3 +135,6 @@ button.primary.drawing { background: #fff; color: var(--accent); }
 }
 .map-tooltip span { color: #d1d5db; }
 .map-tooltip.flip { transform: translateX(-100%); }
+.metrics .row.limited-by { grid-template-columns: auto 1fr; gap: 12px; margin-top: 2px; }
+.metrics .row.limited-by dt { white-space: nowrap; }
+.metrics .row.limited-by dd { text-align: right; }

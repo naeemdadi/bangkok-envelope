@@ -1,4 +1,4 @@
-import type { BuildingType, CheckId, CheckStatus, Design, NoteId } from '../rules/types'
+import type { BuildingType, CheckId, CheckStatus, Design, LimitReason, NoteId } from '../rules/types'
 
 export const APP = {
   title: 'Bangkok plot envelope',
@@ -106,9 +106,20 @@ export const RESULTS = {
     floors: 'Floors',
     units: (t: BuildingType) => (t === 'hotel' ? 'Rooms' : t === 'office' || t === 'retail' ? 'Net area' : 'Units'),
     parking: 'Parking',
+    limitedBy: 'Limited by',
     basements: 'Basements',
     open: 'Open space',
   },
+  limitReasons: {
+    heightPlane: 'Height plane from the road, or a height cap',
+    slenderness: 'Tower proportions (10:1, a design assumption)',
+    underHighRise: 'Staying under 23 m, so high-rise rules don’t apply',
+    underExtraLarge: 'Staying under 10,000 m², so MR 33 doesn’t apply',
+    mr33Total: '30,000 m² cap without an 18 m road (MR 33 cl. 2)',
+    far: 'FAR 8',
+    useLimit: 'Size limit for this use',
+    parking: 'Room for the required parking',
+  } satisfies Record<LimitReason, string>,
   passCount: (pass: number, total: number) => `${pass}/${total} pass`,
   confirmCount: (n: number) => `${n} to confirm`,
   failCount: (n: number) => `${n} fail`,
@@ -216,7 +227,7 @@ export const MAP = {
   view3d: '3D view',
   viewControls: 'Map view',
   loading: 'Loading map…',
-  edgeLabel: (n: number, road: string | null, widthM: number | null) => (widthM === null ? String(n) : `${n} · ${road ? `${road} · ` : ''}${widthM} m`),
+  edgeLabel: (n: number, widthM: number | null) => (widthM === null ? String(n) : `${n} · ${widthM} m`),
   heightSources: { o: 'OSM height', f: 'OSM floors × 3.2 m', g: 'Google Open Buildings 2.5D', a: 'GlobalBuildingAtlas', d: 'No data, 6 m assumed' },
   attribution: 'Buildings: OSM, Google Open Buildings 2.5D (CC BY 4.0), GlobalBuildingAtlas. Zoning: BMA BCP 2556.',
 }

@@ -18,9 +18,9 @@ interface Props {
 
 const formatValue = (v: number, unit: Check['unit']) => (unit ? UNITS[unit](v) : String(v))
 
-function Row({ label, value }: { label: string; value: string }) {
+function Row({ label, value, className = '' }: { label: string; value: string; className?: string }) {
   return (
-    <div className="row">
+    <div className={`row ${className}`}>
       <dt>{label}</dt>
       <dd>{value}</dd>
     </div>
@@ -91,6 +91,7 @@ function DesignCard({ design, plotArea, type, selected, onSelect }: {
             <Row label={RESULTS.metrics.floors} value={String(design.floors)} />
             <Row label={RESULTS.metrics.units(type)} value={units} />
             <Row label={RESULTS.metrics.parking} value={UNITS.spaces(design.parkingProvided)} />
+            {design.limitedBy && <Row className="limited-by" label={RESULTS.metrics.limitedBy} value={RESULTS.limitReasons[design.limitedBy]} />}
           </dl>
           <span className="counts">
             <span className="status-pass">{RESULTS.passCount(count('pass'), graded)}</span>

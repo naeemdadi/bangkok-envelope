@@ -56,6 +56,19 @@ test('a deep 30 x 300 m plot keeps its low-rise footprint and its tower stays wi
   expect(c.masses.length).toBeGreaterThan(0)
   const plate = Math.sqrt(Math.abs(b.coverageM2))
   expect(b.heightM).toBeLessThanOrEqual(10 * plate + 1e-6)
+  expect(b.limitedBy).toBe('slenderness')
+})
+
+test('a large plot on a 16 m road stops at 30,000 m² and says so, and an 18 m road lifts that cap', () => {
+  const plot = rectPlot(100, 110)
+  const [onSixteen] = generateDesigns(siteInput({ plot, frontages: [road(0, 16)] })).designs
+  expect(onSixteen.gfaM2).toBeLessThanOrEqual(30_000)
+  expect(onSixteen.limitedBy).toBe('mr33Total')
+  expect(failures(onSixteen)).toEqual([])
+
+  const [onEighteen] = generateDesigns(siteInput({ plot, frontages: [road(0, 18)] })).designs
+  expect(onEighteen.gfaM2).toBeGreaterThan(30_000)
+  expect(onEighteen.limitedBy).not.toBe('mr33Total')
 })
 
 test('a hotel far from a station on a narrow soi is capped at 80 rooms, and a station lifts the cap', () => {

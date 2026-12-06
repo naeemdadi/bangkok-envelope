@@ -12,7 +12,7 @@ import {
 } from '../rules/constants'
 import { FLOOR_HEIGHT_M, RESIDENTIAL, parkingRequired, unitCount, limitForUse } from '../rules/program'
 import type { UseLimit } from '../rules/program'
-import type { Design, Mass, SiteInput } from '../rules/types'
+import type { Design, LimitReason, Mass, SiteInput } from '../rules/types'
 import { designChecks } from './checks'
 
 // Planning assumptions for the concept masses (not law)
@@ -126,10 +126,12 @@ interface Stack {
   basementM2: number
   /** Height ceiling for the top of the building (the tower when there is one). */
   maxTopM: number
+  heightReason: LimitReason
   /** Height ceiling over the podium footprint. */
   podiumMaxTopM: number
   /** Total floor area cap: 30,000 m² without an 18 m road (MR 33), under 10,000 m² for C. */
   maxTotalM2: number
+  totalReason: LimitReason
 }
 
 interface Sized {
@@ -144,6 +146,7 @@ interface Sized {
   floors: number
   top: number
   capped: boolean
+  limitedBy: LimitReason
 }
 
 /** Most floors that fit the height, FAR, use limit and parking, trying from the tallest down. */
@@ -158,12 +161,15 @@ function sizeStack(ctx: DesignContext, stack: Stack): Sized | null {
   const perPodium = Math.floor(baseArea / PARKING_M2_PER_SPACE)
   const maxFloors = Math.max(0, Math.floor((s.maxTopM - GROUND_FLOOR_M) / Math.min(fh, PARKING_FLOOR_M)) + 1)
   let capped = false
+  // Why the next floor up was refused; if none was, the height ceiling stopped it
+  let refused: LimitReason | null = null
 
   const topFloors = s.podium && !s.tower ? 0 : maxFloors
   for (let n = topFloors; n >= (s.podium ? 0 : 1); n--) {
     const usable = s.podium ? baseArea + towerArea * n : baseArea * n
     if (usable > ctx.limit.maxGfaM2 + AREA_EPS) {
       capped = true
+      refused = 'useLimit'
       continue
     }
     const required = parkingRequired(input.type, usable, input.details)
@@ -173,13 +179,22 @@ function sizeStack(ctx: DesignContext, stack: Stack): Sized | null {
     const basementFloorArea = basementSpaces * PARKING_M2_PER_SPACE
     const remaining = required - basementSpaces
     const parkingFloors = remaining === 0 ? 0 : s.podium && perPodium > 0 ? Math.ceil(remaining / perPodium) : Infinity
-    if (parkingFloors > (s.podium ? MAX_PODIUM_FLOORS - 1 : 0)) continue
+    if (parkingFloors > (s.podium ? MAX_PODIUM_FLOORS - 1 : 0)) {
+      refused = 'parking'
+      continue
+    }
     const total = usable + basementFloorArea + parkingFloors * baseArea
-    if (total > farCap + AREA_EPS || total > s.maxTotalM2) continue
+    if (total > farCap + AREA_EPS || total > s.maxTotalM2) {
+      refused = s.maxTotalM2 < farCap ? s.totalReason : 'far'
+      continue
+    }
 
     const podiumTop = GROUND_FLOOR_M + parkingFloors * PARKING_FLOOR_M
     const top = s.podium ? podiumTop + n * fh : GROUND_FLOOR_M + (n - 1) * fh
-    if (top > s.maxTopM || (s.podium && podiumTop > s.podiumMaxTopM)) continue
+    if (top > s.maxTopM || (s.podium && podiumTop > s.podiumMaxTopM)) {
+      refused = s.heightReason
+      continue
+    }
     const masses: Mass[] = []
     if (s.podium) {
       masses.push({ ring: rectRing(frame, s.base), base: 0, top: podiumTop, floors: 1 + parkingFloors, use: 'podium' })
@@ -188,7 +203,7 @@ function sizeStack(ctx: DesignContext, stack: Stack): Sized | null {
       masses.push({ ring: rectRing(frame, s.base), base: 0, top, floors: n, use: 'block' })
     }
     return {
-      masses, usable, total, levels, required, capped,
+      masses, usable, total, levels, required, capped, limitedBy: refused ?? s.heightReason,
       basementPlate: levels > 0 ? basementFloorArea / levels : 0,
       provided: basementSpaces + parkingFloors * perPodium,
       floors: s.podium ? 1 + parkingFloors + n : n,
@@ -215,10 +230,17 @@ function finish(ctx: DesignContext, id: Design['id'], kind: Design['kind'], s: S
     id, kind, masses: sized.masses, gfaM2: sized.total, usableM2: sized.usable, netM2: net, units: unitCount(input.type, net, input.details),
     heightM: sized.top, floors: sized.floors, coverageM2: coverage, openM2: plotArea - coverage,
     plantedM2: Math.max(0, plotArea - coverage - basementOutside), basementLevels: sized.levels,
-    parkingRequired: sized.required, parkingProvided: sized.provided, mr33, capped: sized.capped, checks: [],
+    parkingRequired: sized.required, parkingProvided: sized.provided, mr33, capped: sized.capped, limitedBy: sized.limitedBy, checks: [],
   }
   design.checks = designChecks(ctx, design)
   return design
+}
+
+/** The lower of the height plane (with any overlay cap) and the slenderness assumption, with which one it was. */
+function ceiling(ctx: DesignContext, r: FrameRect): { maxTopM: number; heightReason: LimitReason } {
+  const plane = heightLimitOver(ctx.input, ctx.control, rectRing(ctx.frame, r))
+  const slender = slenderCap(r)
+  return slender < plane ? { maxTopM: slender, heightReason: 'slenderness' } : { maxTopM: plane, heightReason: 'heightPlane' }
 }
 
 /** A: podium filling the high-rise footprint, slab tower along the road at the back of it. */
@@ -235,9 +257,9 @@ export function podiumAndSlab(ctx: DesignContext): Design {
   const tower = depth >= SLAB_DEPTH_M.min ? { u0: mid - width / 2, u1: mid + width / 2, v0: podium.v1 - depth, v1: podium.v1 } : undefined
   const s: Stack = {
     base: podium, tower, podium: true, maxBasements: MAX_BASEMENT_LEVELS, basementM2: basementArea(ctx, ctx.highFoot),
-    maxTopM: Math.min(heightLimitOver(ctx.input, ctx.control, rectRing(ctx.frame, tower ?? podium)), slenderCap(tower ?? podium)),
+    ...ceiling(ctx, tower ?? podium),
     podiumMaxTopM: heightLimitOver(ctx.input, ctx.control, rectRing(ctx.frame, podium)),
-    maxTotalM2: mr33TotalCap(ctx),
+    maxTotalM2: mr33TotalCap(ctx), totalReason: 'mr33Total',
   }
   return finish(ctx, 'A', 'podiumSlab', s, sizeStack(ctx, s))
 }
@@ -252,10 +274,16 @@ export function pointTower(ctx: DesignContext): Design {
   if (!tower) return finish(ctx, 'B', 'pointTower', emptyStack(), null)
   const s: Stack = {
     base: tower, podium: false, maxBasements: POINT_TOWER.maxBasements, basementM2: basementArea(ctx, ctx.highFoot),
-    maxTopM: Math.min(heightLimitOver(ctx.input, ctx.control, rectRing(ctx.frame, tower)), slenderCap(tower)),
-    podiumMaxTopM: 0, maxTotalM2: mr33TotalCap(ctx),
+    ...ceiling(ctx, tower),
+    podiumMaxTopM: 0, maxTotalM2: mr33TotalCap(ctx), totalReason: 'mr33Total',
   }
   return finish(ctx, 'B', 'pointTower', s, sizeStack(ctx, s))
+}
+
+function lowCeiling(ctx: DesignContext, r: FrameRect): { maxTopM: number; heightReason: LimitReason } {
+  const plane = heightLimitOver(ctx.input, ctx.control, rectRing(ctx.frame, r))
+  const under = HIGH_RISE_M - UNDER_LIMIT_M
+  return plane < under ? { maxTopM: plane, heightReason: 'heightPlane' } : { maxTopM: under, heightReason: 'underHighRise' }
 }
 
 /** A low-rise mass (under 23 m and 10,000 m², so MR 33 doesn't apply), trying narrower versions of the best rectangle. */
@@ -273,8 +301,8 @@ function lowRise(ctx: DesignContext, id: Design['id'], kind: Design['kind'], wis
     if (base.u1 - base.u0 < LOW_RISE_MIN_DEPTH_M) break
     const s: Stack = {
       base, podium: false, maxBasements: MAX_BASEMENT_LEVELS, basementM2: basementArea(ctx, ctx.lowFoot),
-      maxTopM: Math.min(HIGH_RISE_M - UNDER_LIMIT_M, heightLimitOver(ctx.input, ctx.control, rectRing(ctx.frame, base))),
-      podiumMaxTopM: 0, maxTotalM2: EXTRA_LARGE_M2 - UNDER_LIMIT_M,
+      ...lowCeiling(ctx, base),
+      podiumMaxTopM: 0, maxTotalM2: EXTRA_LARGE_M2 - UNDER_LIMIT_M, totalReason: 'underExtraLarge',
     }
     const sized = sizeStack(ctx, s)
     if (sized && (!best || better(sized, best.sized))) best = { s, sized }
@@ -304,7 +332,8 @@ const lowBlock = (ctx: DesignContext) => lowRise(ctx, 'B', 'lowBlock', {
 
 const NO_RECT: FrameRect = { u0: 0, u1: 0, v0: 0, v1: 0 }
 const emptyStack = (): Stack => ({
-  base: NO_RECT, podium: false, maxBasements: 0, basementM2: 0, maxTopM: 0, podiumMaxTopM: 0, maxTotalM2: 0,
+  base: NO_RECT, podium: false, maxBasements: 0, basementM2: 0, maxTopM: 0, heightReason: 'heightPlane', podiumMaxTopM: 0,
+  maxTotalM2: 0, totalReason: 'far',
 })
 
 export function generateDesigns(input: SiteInput): { ctx: DesignContext | null; designs: Design[] } {
