@@ -149,7 +149,8 @@ export function MapView({ data, area, plot, drawToken, clearToken, edges, masses
     })
     mapRef.current = map
     map.addControl(new NavigationControl({ visualizePitch: true }), 'top-right')
-    map.on('load', () => {
+    // Start once the style is parsed, not on 'load', which also waits for every basemap tile
+    map.once('style.load', () => {
       addStaticLayers(map, data)
       const layer = new EnvelopeLayer()
       layerRef.current = layer
